@@ -36,6 +36,18 @@ impl PieceType {
             PieceType::King => 'k',
         }
     }
+
+    pub fn iter() -> impl Iterator<Item = PieceType> {
+        [
+            Self::Pawn,
+            Self::Knight,
+            Self::Bishop,
+            Self::Rook,
+            Self::Queen,
+            Self::King,
+        ]
+        .into_iter()
+    }
 }
 
 impl TryFrom<u8> for PieceType {
@@ -146,6 +158,15 @@ impl ColPiece {
 #[allow(dead_code)]
 pub enum Rank {
     R1, R2, R3, R4, R5, R6, R7, R8,
+}
+
+impl Rank {
+    pub fn pawn_rank_for(color: Color) -> Self {
+        match color {
+            Color::White => Rank::R2,
+            Color::Black => Rank::R7,
+        }
+    }
 }
 
 impl Display for Rank {
@@ -351,6 +372,7 @@ impl Bitboard {
     pub const H_FILE: Self = Self(0x8080_8080_8080_8080);
     pub const RANK_1: Self = Self(0xFF);
     pub const RANK_8: Self = Self(0xFF00_0000_0000_0000);
+    pub const BACKRANK: [Self; 2] = [Self::RANK_1, Self::RANK_8];
     pub const BACKRANKS: Self = Self(Self::RANK_1.0 | Self::RANK_8.0);
     pub const EDGES: Self = Self(Self::BACKRANKS.0 | Self::A_FILE.0 | Self::H_FILE.0);
 

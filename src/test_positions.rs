@@ -39,6 +39,8 @@ pub const CUSTOM_FENS: &[&str] = &[
     "2k5/3q4/8/8/3B4/3K1B1r/8/8 w - - 0 1 ;D1 7 ;D2 211; D3 4246 ;D4 138376 ;D5 2611571 ;D6 85530145",
     // castling through check
     "2r3kr/8/8/8/8/8/8/RK2R3 w Qk - 0 1; D1 21 ;D2 447 ;D3 9933 ;D4 226424 ;D5 5338161 ;D6 126787151",
+    // castling being blocked
+    "k7/8/8/8/8/1n6/8/5RKR w KQ - 0 1; D1 22; D2 175; D3 4466; D4 36305 ;D5 953964 ;D6 8473213",
     // Positions from Stockfish's bench
     "8/2p5/8/2kPKp1p/2p4P/2P5/3P4/8 w - - 0 1; D1 7; D2 34; D3 286; D4 2021; D5 18397; D6 138040; D7 1279109",
     "7k/3p2pp/4q3/8/4Q3/5Kp1/P6b/8 w - - 0 1; D1 28; D2 770; D3 14567; D4 364175; D5 6947406",

@@ -20,6 +20,16 @@ fn simple_test() {
 }
 
 #[test]
+fn simple_testpos() {
+    let pos = Position::from_fen("8/8/8/8/8/1K6/p1N5/1k6 w - - 0 1").unwrap();
+    let expected = [1, 11, 60, 542, 3980, 37102];
+    for (depth, nodes) in expected.into_iter().enumerate() {
+        let res = perft(pos, depth, Bulk);
+        assert_eq!(res.nodes, nodes, "{depth}");
+    }
+}
+
+#[test]
 fn kiwipete_test() {
     let pos =
         Position::from_fen("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1")
@@ -86,34 +96,37 @@ fn no_choice_test() {
     assert_eq!(res.nodes, 1);
 }
 
+#[test]
+fn promotion_test() {
+    let fen = "k7/8/8/8/8/8/6p1/K4R2 b - - 1 2";
+    let pos = Position::from_fen(fen).unwrap();
+    let expected = &[1, 11, 104, 1044, 13143];
+    for depth in 0..expected.len() {
+        let res = perft(pos, depth, Bulk);
+        assert_eq!(res.nodes, expected[depth]);
+    }
+}
+
 // ** The following tests are based on tests by kz04px: <https://github.com/kz04px/rawr/blob/master/tests/perft_extra.rs> **
 
 #[test]
 fn perft_enpassant() {
+    #[rustfmt::skip]
     let tests = [
+        // EP in one move
+        ("8/8/8/8/1k2pN1R/8/3P4/4K3 w - - 0 1", vec![1, 22, 163, 3713]),
+        ("8/8/8/8/1k2pn1R/8/3P4/4K3 w - - 0 1", vec![1, 14, 212, 3123]),
+        ("4k3/3p4/8/2P1P3/8/8/8/4K3 b - - 0 1", vec![1, 6, 46, 315, 2733]),
+        ("4k3/8/8/8/2p1p3/8/3P4/4K3 w - - 0 1", vec![1, 6, 46, 315, 2733]),
         // EP
         ("8/8/8/8/1k1PpN1R/8/8/4K3 b - d3 0 1", vec![1, 9, 193, 1322]),
-        (
-            "8/8/8/8/1k1Ppn1R/8/8/4K3 b - d3 0 1",
-            vec![1, 17, 220, 3001],
-        ),
-        (
-            "4k3/8/8/2PpP3/8/8/8/4K3 w - d6 0 1",
-            vec![1, 9, 47, 376, 2321],
-        ),
-        (
-            "4k3/8/8/8/2pPp3/8/8/4K3 b - d3 0 1",
-            vec![1, 9, 47, 376, 2321],
-        ),
+        ("8/8/8/8/1k1Ppn1R/8/8/4K3 b - d3 0 1", vec![1, 17, 220, 3001]),
+        ("4k3/8/8/2PpP3/8/8/8/4K3 w - d6 0 1", vec![1, 9, 47, 376, 2321]),
+        ("4k3/8/8/8/2pPp3/8/8/4K3 b - d3 0 1", vec![1, 9, 47, 376, 2321]),
         // EP - pinned diagonal
-        (
-            "8/5k2/8/2Pp4/8/1B6/8/6K1 w - d6 0 1",
-            vec![1, 13, 101, 1336],
-        ),
-        (
-            "4k3/b7/8/2Pp4/8/4B3/8/6K1 w - d6 0 1",
-            vec![1, 14, 123, 1559],
-        ),
+        ("8/2P2k2/8/3p4/8/1B6/8/6K1 b - - 0 1", vec![1, 8, 120, 808]),
+        ("8/5k2/8/2Pp4/8/1B6/8/6K1 w - d6 0 1", vec![1, 13, 101, 1336]),
+        ("4k3/b7/8/2Pp4/8/4B3/8/6K1 w - d6 0 1", vec![1, 14, 123, 1559]),
         ("4k3/B7/8/2Pp4/8/8/8/6K1 w - d6 0 1", vec![1, 9, 50, 496]),
         ("4k3/b7/8/2Pp4/8/8/8/6K1 w - d6 0 1", vec![1, 5, 45, 285]),
         ("4k3/7b/8/4pP2/8/8/8/1K6 w - e6 0 1", vec![1, 5, 45, 285]),
@@ -136,6 +149,8 @@ fn perft_enpassant() {
         ("4k3/8/3K4/1pP5/8/q7/8/8 w - b6 0 1", vec![1, 5, 114, 622]),
         ("7k/4K3/8/1pP5/8/q7/8/8 w - b6 0 1", vec![1, 8, 171, 991]),
         // EP - pinned horizontal
+        ("4k3/3p4/8/K3P2r/8/8/8/8 b - - 0 1", vec![1, 16, 83, 1461, 9814]),
+        ("8/8/8/8/1Rp1p2k/8/3P4/4K3 w - - 0 1", vec![1, 15, 103, 1732, 13498]),
         ("4k3/8/8/K2pP2r/8/8/8/8 w - d6 0 1", vec![1, 6, 94, 640]),
         ("4k3/8/8/K2pP2q/8/8/8/8 w - d6 0 1", vec![1, 6, 130, 857]),
         ("4k3/8/8/r1Pp3K/8/8/8/8 w - d6 0 1", vec![1, 6, 88, 606]),
@@ -150,17 +165,13 @@ fn perft_enpassant() {
         ("8/8/8/8/1rpPp2k/8/8/4K3 b - d3 0 1", vec![1, 17, 88, 1577]),
         ("8/8/8/1k2pPR1/5K2/8/8/8 w - e6 0 1", vec![1, 7, 58, 838]),
         // EP - pinned vertical
+        ("k7/3p4/4r3/4P3/8/8/8/4K3 b - - 0 1", vec![1, 15, 81, 1312, 8963]),
         ("k7/8/4r3/3pP3/8/8/8/4K3 w - d6 0 1", vec![1, 5, 70, 497]),
         ("k3K3/8/8/3pP3/8/8/8/4r3 w - d6 0 1", vec![1, 6, 91, 633]),
-        (
-            "br1knbqr/pp2p1pp/1n6/2p5/3pPpP1/2PQ3B/PP1P1P1P/BRNKN2R b HBhb e3 0 11",
-            vec![1, 30, 866],
-        ),
-        (
-            "5r2/1p3k2/pBp1p1b1/3rq1b1/PPR1pPpp/4Q1P1/4P1BP/5RK1 b - f3 0 28",
-            vec![1, 48, 2066],
-        ),
+        ("br1knbqr/pp2p1pp/1n6/2p5/3pPpP1/2PQ3B/PP1P1P1P/BRNKN2R b HBhb e3 0 11", vec![1, 30, 866]),
+        ("5r2/1p3k2/pBp1p1b1/3rq1b1/PPR1pPpp/4Q1P1/4P1BP/5RK1 b - f3 0 28",vec![1, 48, 2066]),
         // EP - in check
+        ("4k3/4p3/8/5P2/3K4/8/8/8 b - - 0 1", vec![1, 6, 54, 343, 2810]),
         ("4k3/8/8/4pP2/3K4/8/8/8 w - e6 0 1", vec![1, 9, 49, 364]),
         ("8/8/8/4k3/5Pp1/8/8/3K4 b - f3 0 1", vec![1, 9, 50, 374]),
         ("5r2/8/8/1k2pPR1/5K2/8/8/8 w - - 0 1", vec![1, 6, 112, 1478]),
@@ -230,6 +241,14 @@ fn perft_pins() {
             "3q3r/7R/3r3Q/B2R2rk/1b3B1p/2B1Pp2/1qNKBR2/4B3 b - - 21 42",
             [1, 2, 84, 3342, 130469],
         ),
+        (
+            "k7/8/2r5/b3b3/8/r1RN3r/2K5/8 w - - 0 1",
+            [1, 16, 743, 10670, 476010],
+        ),
+        (
+            "1k6/1rp5/8/8/1B6/1R6/8/1K6 w - - 0 1",
+            [1, 22, 193, 3420, 37823],
+        ),
     ];
 
     for (fen, results) in tests {
@@ -245,21 +264,21 @@ fn perft_pins() {
 fn perft_dfrc() {
     #[rustfmt::skip]
     let tests = [
-        ("2r1kr2/8/8/8/8/8/8/1R2K1R1 w GBfc - 0 1", [1, 22, 501, 11459, 264663]),
-        ("rkr5/8/8/8/8/8/8/5RKR w HFca - 0 1", [1, 22, 442, 10217, 231403]),
-        ("2r3kr/8/8/8/8/8/8/2KRR3 w h - 3 2", [1, 3, 72, 1371, 31532]),
-        ("5rkr/8/8/8/8/8/8/RKR5 w CAhf - 0 1", [1, 22, 442, 10206, 231664]),
-        ("3rkr2/8/8/8/8/8/8/R3K2R w HAfd - 0 1", [1, 20, 452, 9873, 222757]),
         ("4k3/8/8/8/8/8/8/4KR2 w F - 0 1", [1, 14, 47, 781, 4432]),
         ("4kr2/8/8/8/8/8/8/4K3 w f - 0 1", [1, 3, 42, 246, 4263]),
         ("4k3/8/8/8/8/8/8/2R1K3 w C - 0 1", [1, 16, 71, 1277, 7106]),
         ("2r1k3/8/8/8/8/8/8/4K3 w c - 0 1", [1, 5, 80, 448, 7889]),
+        ("rkr5/8/8/8/8/8/8/5RKR w HFca - 0 1", [1, 22, 442, 10217, 231403]),
+        ("2r1kr2/8/8/8/8/8/8/1R2K1R1 w GBfc - 0 1", [1, 22, 501, 11459, 264663]),
+        ("2r3kr/8/8/8/8/8/8/2KRR3 w h - 3 2", [1, 3, 72, 1371, 31532]),
+        ("5rkr/8/8/8/8/8/8/RKR5 w CAhf - 0 1", [1, 22, 442, 10206, 231664]),
+        ("3rkr2/8/8/8/8/8/8/R3K2R w HAfd - 0 1", [1, 20, 452, 9873, 222757]),
     ];
     for (fen, results) in tests {
         let pos = Position::from_fen(fen).unwrap();
-        for (idx, &expected) in results.iter().enumerate() {
-            let result = perft(pos, idx, Bulk);
-            assert_eq!(result.nodes, expected, "depth {idx}: {fen}");
+        for (depth, &expected) in results.iter().enumerate() {
+            let result = perft(pos, depth, Bulk);
+            assert_eq!(result.nodes, expected, "depth {depth}: {fen}");
         }
     }
 }

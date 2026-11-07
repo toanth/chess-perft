@@ -216,7 +216,7 @@ impl Position {
             }
         }
         if self
-            .calc_checkers_and_pinned(self.king_sq(!self.stm), !self.stm)
+            .calc_checkers_and_pinned_to(self.king_sq(!self.stm), !self.stm)
             .0
             != Bitboard(0)
         {

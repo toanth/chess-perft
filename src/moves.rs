@@ -6,18 +6,29 @@ use std::fmt::Display;
 use std::mem;
 use std::str::FromStr;
 
-#[derive(Default, Debug, Copy, Clone, Eq, PartialEq)]
+#[derive(Debug, Copy, Clone, Eq, PartialEq)]
 #[repr(u8)]
 pub enum MoveFlags {
-    #[default]
     PromoKnight = 1,
     PromoBishop,
     PromoRook,
     PromoQueen,
-    Normal = 8,
+    Normal,
     DoublePawnPush,
     CastleQueenside,
     CastleKingside,
+}
+
+impl MoveFlags {
+    pub fn promos() -> impl Iterator<Item = Self> {
+        [
+            Self::PromoKnight,
+            Self::PromoBishop,
+            Self::PromoRook,
+            Self::PromoQueen,
+        ]
+        .into_iter()
+    }
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -166,7 +177,7 @@ impl Position {
             }
             return true;
         }
-        self.attacks_of(src).has(m.dest)
+        self.attacks_of_piece_at(src).has(m.dest)
     }
 
     pub fn make_move(&mut self, m: Move) {

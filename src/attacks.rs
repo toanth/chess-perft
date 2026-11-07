@@ -17,20 +17,6 @@ pub const PAWN_CAPTS: [[Bitboard; NUM_SQUARES]; NUM_PLAYERS] = {
     res
 };
 
-const fn kingzone_attakcs(attacks: &[Bitboard; NUM_SQUARES]) -> [Bitboard; NUM_SQUARES] {
-    let mut res = [Bitboard(0); NUM_SQUARES];
-    let mut i = 0;
-    while i < NUM_SQUARES {
-        let mut bb = KINGS[i];
-        while bb.0 != 0 {
-            let sq = bb.pop_lsb();
-            res[i].0 |= attacks[sq as usize].0;
-        }
-        i += 1;
-    }
-    res
-}
-
 const fn calc_king(sq: usize) -> Bitboard {
     let sq = Bitboard(1 << sq);
     let bb = Bitboard(sq.0 | sq.west().0 | sq.east().0);
@@ -46,8 +32,6 @@ pub const KINGS: [Bitboard; NUM_SQUARES] = {
     }
     kings
 };
-
-pub const KING_KINGZONES: [Bitboard; NUM_SQUARES] = kingzone_attakcs(&KINGS);
 
 const fn calc_knight(sq: usize) -> Bitboard {
     let sq = Bitboard(1 << sq);
@@ -70,8 +54,6 @@ pub const KNIGHTS: [Bitboard; NUM_SQUARES] = {
     knights
 };
 
-pub const KNIGHT_KINGZONES: [Bitboard; NUM_SQUARES] = kingzone_attakcs(&KNIGHTS);
-
 // Attacks of a bishop on an empty board, without the bishop's square itself
 pub const BISHOPS: [Bitboard; NUM_SQUARES] = {
     let mut bishops = [Bitboard(0); NUM_SQUARES];
@@ -83,8 +65,6 @@ pub const BISHOPS: [Bitboard; NUM_SQUARES] = {
     bishops
 };
 
-pub const BISHOP_KINGZONES: [Bitboard; NUM_SQUARES] = kingzone_attakcs(&BISHOPS);
-
 // Attacks of a rook on an empty board, without the rook's square itself
 pub const ROOKS: [Bitboard; NUM_SQUARES] = {
     let mut rooks = [Bitboard(0); NUM_SQUARES];
@@ -95,8 +75,6 @@ pub const ROOKS: [Bitboard; NUM_SQUARES] = {
     }
     rooks
 };
-
-pub const ROOK_KINGZONES: [Bitboard; NUM_SQUARES] = kingzone_attakcs(&ROOKS);
 
 #[cfg(all(feature = "pext-lookup", target_feature = "bmi2"))]
 pub const RELEVANT_ROOKS: [Bitboard; NUM_SQUARES] = {
@@ -437,9 +415,21 @@ pub fn all_knight_attacks(knights: Bitboard) -> Bitboard {
     up | down
 }
 
-type U64x4 = std::simd::Simd<u64, 4>;
+pub type U64x4 = std::simd::Simd<u64, 4>;
 
 pub fn all_slider_attacks(bishops: Bitboard, rooks: Bitboard, blockers: Bitboard) -> Bitboard {
+    let (fwd, bwd) = setwise_sliders(bishops, bishops, rooks, rooks, blockers);
+    let &[a, b, c, d] = (fwd | bwd).as_array();
+    Bitboard(a | b | c | d)
+}
+
+pub fn setwise_sliders(
+    diag: Bitboard,
+    anti_diag: Bitboard,
+    vertical: Bitboard,
+    horizontal: Bitboard,
+    blockers: Bitboard,
+) -> (U64x4, U64x4) {
     let fwd_filters = U64x4::from_array([
         !Bitboard::A_FILE.0,
         !Bitboard::H_FILE.0,
@@ -452,7 +442,7 @@ pub fn all_slider_attacks(bishops: Bitboard, rooks: Bitboard, blockers: Bitboard
         !0,
         !Bitboard::H_FILE.0,
     ]);
-    let sliders = U64x4::from_array([bishops.0, bishops.0, rooks.0, rooks.0]);
+    let sliders = U64x4::from_array([diag.0, anti_diag.0, vertical.0, horizontal.0]);
     let empty = u64x4::splat(!blockers.0);
     let mut forward = sliders;
     let mut backward = sliders;
@@ -469,9 +459,10 @@ pub fn all_slider_attacks(bishops: Bitboard, rooks: Bitboard, blockers: Bitboard
         forward |= fwd_allowed & (forward << shift);
         backward |= bwd_allowed & (backward >> shift);
     }
-    let res = ((forward << shift_once) & fwd_filters) | ((backward >> shift_once) & bwd_filters);
-    let &[a, b, c, d] = res.as_array();
-    Bitboard(a | b | c | d)
+    (
+        (forward << shift_once) & fwd_filters,
+        (backward >> shift_once) & bwd_filters,
+    )
 }
 
 #[cfg(test)]
