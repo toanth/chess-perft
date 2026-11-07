@@ -297,17 +297,16 @@ impl Position {
                 res -=
                     (null.pawn_capt_east & their_promo).has(src) as usize * 3 * moves.count_ones();
 
-                let affects_sliders = if null.slider_attacks.has(src) {
+                let affects_sliders = if null.relevant_slider_attacks.has(src) {
                     moves
                 } else {
-                    moves & null.slider_attacks
+                    moves & null.relevant_slider_attacks
                 };
                 // TODO: Moves where the src but not dest square is on a ray can be bulk counted
                 let handle_sliders = |dest: Square| {
                     let blockers = blockers ^ src.bb() ^ dest.bb();
                     let bishops = (self.piece_bb(Bishop) | self.piece_bb(Queen)) & self.col_bb(!us);
                     let rooks = (self.piece_bb(Rook) | self.piece_bb(Queen)) & self.col_bb(!us);
-                    // TODO: This needs to use the new pinned pieces?! Maybe handle earlier, when handling pins
                     let diag = bishops & (!null.pinned | DIAGONALS[king]);
                     let anti_diag = bishops & (!null.pinned | ANTI_DIAGONALS[king]);
                     let vertical = rooks & (!null.pinned | Bitboard::file(king.file()));
@@ -632,7 +631,8 @@ impl Position {
                 kingzone |= king_move;
             }
         }
-        // TODO: all_knight_attacks is only relevant for knights
+        // TODO: all_knight_attacks is only relevant for knights; compute one bitboard per piece type
+        // by using the fact that discovered kingzone attacks must come from a slider that attacks the source square
         let kingzone_attacks =
             all_slider_attacks(kingzone, kingzone, blockers) | all_knight_attacks(kingzone);
         let pawns = self.col_piece_bb(Pawn, us);
@@ -652,28 +652,35 @@ impl Position {
         let pawn_push_block = push | double_push;
         let pawn_push_block_double = double_pushable;
         // num_moves += push.count_ones();
-        // TODO: Don't include irrelevant squares
         let bishop_sliders = (self.piece_bb(Bishop) | self.piece_bb(Queen)) & self.col_bb(us);
         let rook_sliders = (self.piece_bb(Rook) | self.piece_bb(Queen)) & self.col_bb(us);
         let diag = bishop_sliders & (!pinned | DIAGONALS[king]);
         let anti_diag = bishop_sliders & (!pinned | ANTI_DIAGONALS[king]);
         let vertical = rook_sliders & (!pinned | Bitboard::file(king.file()));
         let horizontal = rook_sliders & (!pinned | Bitboard::rank(king.rank()));
+        let relevant_fwd = U64x4::from_array([
+            !(Bitboard::H_FILE | Bitboard::RANK_8).0,
+            !(Bitboard::A_FILE | Bitboard::RANK_8).0,
+            !Bitboard::RANK_8.0,
+            !Bitboard::H_FILE.0,
+        ]);
+
+        let relevant_bwd = U64x4::from_array([
+            !(Bitboard::A_FILE | Bitboard::RANK_1).0,
+            !(Bitboard::H_FILE | Bitboard::RANK_1).0,
+            !Bitboard::RANK_1.0,
+            !Bitboard::A_FILE.0,
+        ]);
+
         let (fwd_sliders, bwd_sliders) =
             setwise_sliders(diag, anti_diag, vertical, horizontal, blockers);
-        let all_slider_attacks = fwd_sliders | bwd_sliders;
-        let [a, b, c, d] = all_slider_attacks.as_array();
-        let slider_attacks = Bitboard(a | b | c | d);
+        let relevant_slider_attacks = (fwd_sliders & relevant_fwd) | (bwd_sliders & relevant_bwd);
+        let relevant_slider_attacks = Bitboard(relevant_slider_attacks.reduce_or());
         // num_moves += Bitboard(a).count_ones()
         //     + Bitboard(b).count_ones()
         //     + Bitboard(c).count_ones()
         //     + Bitboard(d).count_ones();
-        let mut knight_attacks = Bitboard(0);
-        for knight in self.col_piece_bb(Knight, us) {
-            let attacks = KNIGHTS[knight];
-            // num_moves += attacks.count_ones();
-            knight_attacks |= attacks;
-        }
+        // TODO: Don't recompute here; we already have num_moves and relevant slider attacks
         let threats = self.all_attacks_of(us);
 
         NullMoveInfo {
@@ -681,7 +688,7 @@ impl Position {
             threats,
             fwd_sliders,
             bwd_sliders,
-            slider_attacks,
+            relevant_slider_attacks,
             pawn_push_block_double,
             pawn_push_block,
             pawn_capt_east,
@@ -702,7 +709,7 @@ struct NullMoveInfo {
     threats: Bitboard,
     fwd_sliders: U64x4,
     bwd_sliders: U64x4,
-    slider_attacks: Bitboard,
+    relevant_slider_attacks: Bitboard,
     pawn_push_block_double: Bitboard,
     pawn_push_block: Bitboard,
     pawn_capt_east: Bitboard,
