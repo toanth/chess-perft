@@ -1,5 +1,7 @@
 use crate::core::Color::{Black, White};
-use crate::core::{Bitboard, File, NUM_PLAYERS, NUM_SQUARES, Rank, Square};
+#[cfg(all(feature = "pext-lookup", target_feature = "bmi2"))]
+use crate::core::Rank;
+use crate::core::{Bitboard, File, NUM_PLAYERS, NUM_SQUARES, Square};
 use std::simd::u64x4;
 #[cfg(all(feature = "pext-lookup", target_feature = "bmi2"))]
 use std::sync::LazyLock;

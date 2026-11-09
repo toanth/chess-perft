@@ -408,6 +408,11 @@ impl Bitboard {
         }
     }
 
+    pub fn moore_neighbors(self) -> Self {
+        let horizontal = self | self.west() | self.east();
+        horizontal | horizontal.south() | horizontal.north()
+    }
+
     pub fn count_ones(self) -> usize {
         self.0.count_ones() as usize
     }

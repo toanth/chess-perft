@@ -1,5 +1,7 @@
 // gives a warning for being unused when pext is not enabled
 // (e.g. with `RUSTFLAGS="-C target-cpu=..."`)
+
+#![allow(unused_features)]
 #![feature(alloc_slice_into_array)]
 #![feature(portable_simd)]
 #![feature(adt_const_params)]
@@ -111,6 +113,9 @@ fn run(pos: &mut Position, lines: impl Iterator<Item = String>) -> Option<()> {
 
 fn main() {
     attacks::force_init();
+    if !cfg!(all(feature = "pext-lookup", target_feature = "bmi2")) {
+        println!("PEXT is disabled, using generic fallback");
+    }
     let mut pos = Position::new();
     let Some(()) = run(&mut pos, args().skip(1)) else {
         return;
