@@ -284,6 +284,7 @@ fn perft_dfrc() {
         ("r3k2r/8/2N5/8/8/8/4b3/R3K2R w KQq - 2 2", &[1, 30, 818, 23200, 642567]),
         ("2rk3r/1P6/8/8/8/8/1p6/RKR5 w KQkq - 0 1", &[1, 29, 642, 15605, 346227]),
         ("rN2k3/3p4/8/8/8/8/8/7K w q - 4 3", &[1, 6, 84, 688, 10795, 92425]),
+        ("1k3r2/7b/8/8/8/8/P4PQ1/R4KQ1 w Af - 0 1", &[1, 28, 466, 15202, 259494])
     ];
     for (fen, results) in tests {
         let pos = Position::from_fen(fen).unwrap();

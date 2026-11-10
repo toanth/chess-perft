@@ -233,8 +233,8 @@ impl Position {
                     // TODO: Don't need to calculate all attacks
                     let new_attacks = child.all_attacks_of(us);
                     let new_kingzone_attacks = new_attacks & kingzone;
-                    res += (kingzone_attacks & !new_kingzone_attacks).count_ones();
-                    res -= (new_kingzone_attacks & !kingzone_attacks).count_ones();
+                    res += kingzone_attacks.count_ones();
+                    res -= new_kingzone_attacks.count_ones();
                     for side in 0..2 {
                         let can_castle = || {
                             let Some(rook) = self.castling[!us][side] else {
@@ -300,14 +300,7 @@ impl Position {
                 // TODO: Moves where the src but not dest square is on a ray can be bulk counted
                 let handle_sliders = |dest: Square| {
                     let blockers = blockers ^ src.bb() ^ dest.bb();
-                    let bishops = (self.piece_bb(Bishop) | self.piece_bb(Queen)) & self.col_bb(!us);
-                    let rooks = (self.piece_bb(Rook) | self.piece_bb(Queen)) & self.col_bb(!us);
-                    let diag = bishops & (!null.pinned | DIAGONALS[king]);
-                    let anti_diag = bishops & (!null.pinned | ANTI_DIAGONALS[king]);
-                    let vertical = rooks & (!null.pinned | Bitboard::file(king.file()));
-                    let horizontal = rooks & (!null.pinned | Bitboard::rank(king.rank()));
-                    let (new_fwd, new_bwd) =
-                        setwise_sliders(diag, anti_diag, vertical, horizontal, blockers);
+                    let (new_fwd, new_bwd) = self.all_slider_moves(king, us, blockers, null.pinned);
                     // TODO: This `& splat(!...)` can be done in `null_move_info`
                     let not_them = U64x4::splat(!self.col_bb(!us).0);
                     let lost_attacks = (null.fwd_sliders & !new_fwd & not_them)
@@ -598,6 +591,23 @@ impl Position {
         (checkers, pinned)
     }
 
+    fn all_slider_moves(
+        &self,
+        king: Square,
+        us: Color,
+        blockers: Bitboard,
+        pinned: Bitboard,
+    ) -> (U64x4, U64x4) {
+        let bishop_sliders = (self.piece_bb(Bishop) | self.piece_bb(Queen)) & self.col_bb(!us);
+        let rook_sliders = (self.piece_bb(Rook) | self.piece_bb(Queen)) & self.col_bb(!us);
+        let diag = bishop_sliders & (!pinned | DIAGONALS[king]);
+        let anti_diag = bishop_sliders & (!pinned | ANTI_DIAGONALS[king]);
+        let vertical = rook_sliders & (!pinned | Bitboard::file(king.file()));
+        let horizontal = rook_sliders & (!pinned | Bitboard::rank(king.rank()));
+        let sliders = U64x4::from_array([diag.0, anti_diag.0, vertical.0, horizontal.0]);
+        setwise_sliders(sliders, blockers)
+    }
+
     fn null_move_info(mut self) -> NullMoveInfo {
         let us = self.stm;
         // TODO: Can probably get rid of this (as well as the copy) when getting rid of num_moves()
@@ -608,16 +618,16 @@ impl Position {
         let (checkers, pinned) = self.calc_checkers_and_pinned_to(king, !us);
         let our_bishop_sliders = (self.piece_bb(Bishop) | self.piece_bb(Queen)) & self.col_bb(us);
         let our_rook_sliders = (self.piece_bb(Rook) | self.piece_bb(Queen)) & self.col_bb(us);
-        let (fwd, bwd) = setwise_sliders(
-            our_bishop_sliders,
-            our_bishop_sliders,
-            our_rook_sliders,
-            our_rook_sliders,
-            blockers,
-        );
-        let [a, b, c, d] = (fwd | bwd).to_array();
-        let our_bishop_attacks = Bitboard(a | b);
-        let our_rook_attacks = Bitboard(c | d);
+        let our_sliders = U64x4::from_array([
+            our_bishop_sliders.0,
+            our_bishop_sliders.0,
+            our_rook_sliders.0,
+            our_rook_sliders.0,
+        ]);
+        let (our_fwd, our_bwd) = setwise_sliders(our_sliders, blockers);
+        let [our_diag, our_anti_diag, our_vert, our_horiz] = (our_fwd | our_bwd).to_array();
+        let our_bishop_attacks = Bitboard(our_diag | our_anti_diag);
+        let our_rook_attacks = Bitboard(our_vert | our_horiz);
         let our_pawn_attacks = Self::pawn_attacks(self.col_piece_bb(Pawn, us), us);
         let our_knight_attacks = all_knight_attacks(self.col_piece_bb(Knight, us));
         let our_king_attacks = KINGS[self.king_sq(us)];
@@ -635,6 +645,8 @@ impl Position {
         // TODO: This does a lot of repeated work
         let num_moves = self.num_moves();
         let can_check_pin = queen_attacks(king, self.col_bb(us)) | KNIGHTS[king];
+
+        // ** kingzone attacks **
         let mut kingzone = KINGS[king] & !self.col_bb(!us);
         let mut common = Bitboard(0);
         for side in 0..2 {
@@ -650,26 +662,38 @@ impl Position {
             }
             common |= rook_move;
         }
-        let (fwd, bwd) = setwise_sliders(kingzone, kingzone, kingzone, kingzone, blockers);
-        let [a, b, c, d] = (fwd | bwd).to_array();
-        let bishop_attacks = Bitboard(a | b);
-        let rook_attacks = Bitboard(c | d);
+        let (fwd, bwd) = setwise_sliders(U64x4::splat(kingzone.0), blockers);
+        let slider_attacks = fwd | bwd;
+        let discovered = (fwd & our_bwd) | (bwd & our_fwd);
+        let [disc_diag, disc_anti_diag, disc_vert, disc_horiz] = discovered.to_array();
+        let disc_bishop = Bitboard(disc_diag | disc_anti_diag);
+        let disc_rook = Bitboard(disc_vert | disc_horiz);
+        common |= disc_bishop | disc_rook;
+        let [diag, anti_diag, vert, horiz] = slider_attacks.to_array();
+        let bishop_attacks = Bitboard(diag | anti_diag);
+        // can be non-zero outside the kingzone because the castling zone is part of the kingzone, so it's not convex
+        let rook_attacks = Bitboard(vert | horiz);
+        let both_bishop = Bitboard(diag & anti_diag);
+        let both_rook = Bitboard(vert & horiz);
+        let slider_attacks = bishop_attacks | rook_attacks;
         // TODO: currently implemented with a loop over knights, which should be much slower than a setwise impl here
         let knight_attacks = all_knight_attacks(kingzone);
         let kingzone_pawn_attacks = Self::pawn_attacks(kingzone, !us) | kingzone.pawn_push(!us);
-        let promo = (bishop_attacks | rook_attacks | knight_attacks)
+        let promo = (slider_attacks | knight_attacks)
             & (Bitboard::rank(Rank::pawn_rank_for(!us)) | Bitboard::BACKRANKS);
-        // TODO: Better: Per-ray bitand, before reducing to bitboards
-        common |= (bishop_attacks & (our_bishop_attacks | our_bishop_sliders))
-            | (rook_attacks & (our_rook_attacks | our_rook_sliders));
+        let bishop_can_attack =
+            (common | bishop_attacks) & (!disc_bishop | disc_rook | both_bishop);
+        let rook_can_attack = (common | rook_attacks) & (!disc_rook | disc_bishop | both_rook);
         let can_attack_kingzone = [
             common | kingzone_pawn_attacks | promo,
             common | knight_attacks,
-            common,
-            common,
-            common | bishop_attacks | rook_attacks,
+            bishop_can_attack,
+            rook_can_attack,
+            bishop_can_attack | rook_can_attack,
             common | kingzone.moore_neighbors(),
         ];
+        // ** end of kingzone attacks **
+
         let pawns = self.col_piece_bb(Pawn, !us);
         let diags = if !us == White {
             [DIAGONALS[king], ANTI_DIAGONALS[king]]
@@ -687,12 +711,7 @@ impl Position {
         let pawn_push_block = push | double_push;
         let pawn_push_block_double = double_pushable;
         // num_moves += push.count_ones();
-        let bishop_sliders = (self.piece_bb(Bishop) | self.piece_bb(Queen)) & self.col_bb(!us);
-        let rook_sliders = (self.piece_bb(Rook) | self.piece_bb(Queen)) & self.col_bb(!us);
-        let diag = bishop_sliders & (!pinned | DIAGONALS[king]);
-        let anti_diag = bishop_sliders & (!pinned | ANTI_DIAGONALS[king]);
-        let vertical = rook_sliders & (!pinned | Bitboard::file(king.file()));
-        let horizontal = rook_sliders & (!pinned | Bitboard::rank(king.rank()));
+        let (fwd_sliders, bwd_sliders) = self.all_slider_moves(king, us, blockers, pinned);
         let relevant_fwd = U64x4::from_array([
             !(Bitboard::H_FILE | Bitboard::RANK_8).0,
             !(Bitboard::A_FILE | Bitboard::RANK_8).0,
@@ -707,8 +726,6 @@ impl Position {
             !Bitboard::A_FILE.0,
         ]);
 
-        let (fwd_sliders, bwd_sliders) =
-            setwise_sliders(diag, anti_diag, vertical, horizontal, blockers);
         let relevant_slider_attacks = (fwd_sliders & relevant_fwd) | (bwd_sliders & relevant_bwd);
         let relevant_slider_attacks = Bitboard(relevant_slider_attacks.reduce_or());
         // num_moves += Bitboard(a).count_ones()

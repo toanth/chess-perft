@@ -420,18 +420,13 @@ pub fn all_knight_attacks(knights: Bitboard) -> Bitboard {
 pub type U64x4 = std::simd::Simd<u64, 4>;
 
 pub fn all_slider_attacks(bishops: Bitboard, rooks: Bitboard, blockers: Bitboard) -> Bitboard {
-    let (fwd, bwd) = setwise_sliders(bishops, bishops, rooks, rooks, blockers);
+    let sliders = U64x4::from_array([bishops.0, bishops.0, rooks.0, rooks.0]);
+    let (fwd, bwd) = setwise_sliders(sliders, blockers);
     let &[a, b, c, d] = (fwd | bwd).as_array();
     Bitboard(a | b | c | d)
 }
 
-pub fn setwise_sliders(
-    diag: Bitboard,
-    anti_diag: Bitboard,
-    vertical: Bitboard,
-    horizontal: Bitboard,
-    blockers: Bitboard,
-) -> (U64x4, U64x4) {
+pub fn setwise_sliders(sliders: U64x4, blockers: Bitboard) -> (U64x4, U64x4) {
     let fwd_filters = U64x4::from_array([
         !Bitboard::A_FILE.0,
         !Bitboard::H_FILE.0,
@@ -444,7 +439,6 @@ pub fn setwise_sliders(
         !0,
         !Bitboard::H_FILE.0,
     ]);
-    let sliders = U64x4::from_array([diag.0, anti_diag.0, vertical.0, horizontal.0]);
     let empty = u64x4::splat(!blockers.0);
     let mut forward = sliders;
     let mut backward = sliders;
