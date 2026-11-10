@@ -1,7 +1,8 @@
 use crate::attacks::{
     ANTI_DIAGONALS, BISHOPS, DIAGONALS, KINGS, KNIGHTS, PAWN_CAPTS, RAYS_EXCLUSIVE, RAYS_INCLUSIVE,
     RAYS_INFINITE, ROOKS, U64x4, all_knight_attacks, all_slider_attacks, bishop_attacks,
-    horizontal_attacks, queen_attacks, rook_attacks, setwise_sliders,
+    horizontal_attacks, pawn_attacks, queen_attacks, rook_attacks, setwise_attacks_of,
+    setwise_sliders,
 };
 use crate::core::Color::{Black, White};
 use crate::core::PieceType::*;
@@ -222,19 +223,14 @@ impl Position {
 
                 let kingzone = KINGS[king] & !self.col_bb(!us);
                 let kingzone_attacks = null.our_threats & kingzone;
-                let kingzone_attack_moves = if null.can_attack_kingzone[piece].has(src) {
-                    moves
-                } else {
-                    moves & null.can_attack_kingzone[piece]
-                };
-                let mut handle_kingzone_attack = |dest: Square, flag: MoveFlags| {
+                let handle_kingzone_attack = |dest: Square, flag: MoveFlags| {
                     let mut child = *self;
                     child.make_move(Move::new(src, dest, piece, flag));
                     // TODO: Don't need to calculate all attacks
                     let new_attacks = child.all_attacks_of(us);
                     let new_kingzone_attacks = new_attacks & kingzone;
-                    res += kingzone_attacks.count_ones();
-                    res -= new_kingzone_attacks.count_ones();
+                    let mut res = kingzone_attacks.count_ones() as isize
+                        - new_kingzone_attacks.count_ones() as isize;
                     for side in 0..2 {
                         let can_castle = || {
                             let Some(rook) = self.castling[!us][side] else {
@@ -251,18 +247,37 @@ impl Position {
                                     && child.calc_checkers_and_pinned_to(king, !us).1.has(rook))
                         };
                         let can_castle = can_castle();
-                        res -= null.can_castle[side] as usize;
-                        res += can_castle as usize;
+                        res -= null.can_castle[side] as isize;
+                        res += can_castle as isize;
                     }
+                    res
+                };
+                let kingzone_attack_moves = if !null.can_attack_kingzone[piece].has(src) {
+                    moves & null.can_attack_kingzone[piece]
+                } else if piece == Pawn || piece == King {
+                    moves
+                } else {
+                    let blockers = blockers ^ src.bb();
+                    let attacks = setwise_attacks_of(piece, !us, null.kingzone, blockers)
+                        | null.can_attack_kingzone[piece];
+                    let move_away = moves
+                        & !attacks
+                        & !null.kingzone
+                        & !ignore_move[MoveFlags::Normal as usize];
+                    if let Some(sq) = move_away.clone().next() {
+                        let delta = handle_kingzone_attack(sq, MoveFlags::Normal);
+                        res = res.wrapping_add_signed(delta * move_away.count_ones() as isize);
+                    }
+                    moves & !move_away
                 };
                 for dest in
                     kingzone_attack_moves & !our_promo & !ignore_move[MoveFlags::Normal as usize]
                 {
-                    handle_kingzone_attack(dest, MoveFlags::Normal);
+                    res = res.wrapping_add_signed(handle_kingzone_attack(dest, MoveFlags::Normal));
                 }
                 for flag in MoveFlags::promos() {
                     for dest in kingzone_attack_moves & our_promo & !ignore_move[flag as usize] {
-                        handle_kingzone_attack(dest, flag);
+                        res = res.wrapping_add_signed(handle_kingzone_attack(dest, flag));
                     }
                 }
                 moves &= !ignore_move[MoveFlags::Normal as usize];
@@ -524,14 +539,6 @@ impl Position {
         }
     }
 
-    pub fn pawn_attacks(pawns: Bitboard, color: Color) -> Bitboard {
-        let b = match color {
-            White => pawns.north(),
-            Black => pawns.south(),
-        };
-        b.west() | b.east()
-    }
-
     pub fn attacks_of_piece_at(&self, sq: Square) -> Bitboard {
         let piece = self.board.piece_type_on(sq).unwrap();
         self.attacks_of(sq, piece, self.occupied_bb())
@@ -560,7 +567,7 @@ impl Position {
 
     pub fn all_attacks_of(&self, us: Color) -> Bitboard {
         let mut res = KINGS[self.king_sq(us)];
-        res |= Self::pawn_attacks(self.col_piece_bb(Pawn, us), us);
+        res |= pawn_attacks(self.col_piece_bb(Pawn, us), us);
         res |= all_knight_attacks(self.col_piece_bb(Knight, us));
         let blockers = self.occupied_bb() ^ self.col_piece_bb(King, !us);
         let bishop_sliders = (self.piece_bb(Bishop) | self.piece_bb(Queen)) & self.col_bb(us);
@@ -628,7 +635,7 @@ impl Position {
         let [our_diag, our_anti_diag, our_vert, our_horiz] = (our_fwd | our_bwd).to_array();
         let our_bishop_attacks = Bitboard(our_diag | our_anti_diag);
         let our_rook_attacks = Bitboard(our_vert | our_horiz);
-        let our_pawn_attacks = Self::pawn_attacks(self.col_piece_bb(Pawn, us), us);
+        let our_pawn_attacks = pawn_attacks(self.col_piece_bb(Pawn, us), us);
         let our_knight_attacks = all_knight_attacks(self.col_piece_bb(Knight, us));
         let our_king_attacks = KINGS[self.king_sq(us)];
         let our_threats = our_pawn_attacks
@@ -678,7 +685,7 @@ impl Position {
         let slider_attacks = bishop_attacks | rook_attacks;
         // TODO: currently implemented with a loop over knights, which should be much slower than a setwise impl here
         let knight_attacks = all_knight_attacks(kingzone);
-        let kingzone_pawn_attacks = Self::pawn_attacks(kingzone, !us) | kingzone.pawn_push(!us);
+        let kingzone_pawn_attacks = pawn_attacks(kingzone, !us) | kingzone.pawn_push(!us);
         let promo = (slider_attacks | knight_attacks)
             & (Bitboard::rank(Rank::pawn_rank_for(!us)) | Bitboard::BACKRANKS);
         let bishop_can_attack =
@@ -752,6 +759,7 @@ impl Position {
             // TODO: Also use tighter approximation
             can_check_pin,
             can_attack_kingzone,
+            kingzone,
         }
     }
 }
@@ -775,4 +783,5 @@ struct NullMoveInfo {
     // if the `src.bb() | dest.bb()` bitboard of moving a `piece` intersects `can_attack_kingzone[piece]`, we need to
     // recompute kingzone attacks to determine whether king moves have become illegal pseudolegal.
     can_attack_kingzone: [Bitboard; NUM_PIECES],
+    kingzone: Bitboard,
 }

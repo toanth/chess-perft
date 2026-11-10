@@ -1,7 +1,7 @@
 use crate::core::Color::{Black, White};
 #[cfg(all(feature = "pext-lookup", target_feature = "bmi2"))]
 use crate::core::Rank;
-use crate::core::{Bitboard, File, NUM_PLAYERS, NUM_SQUARES, Square};
+use crate::core::{Bitboard, Color, File, NUM_PLAYERS, NUM_SQUARES, PieceType, Square};
 use std::simd::u64x4;
 #[cfg(all(feature = "pext-lookup", target_feature = "bmi2"))]
 use std::sync::LazyLock;
@@ -426,6 +426,20 @@ pub fn all_slider_attacks(bishops: Bitboard, rooks: Bitboard, blockers: Bitboard
     Bitboard(a | b | c | d)
 }
 
+pub fn all_bishop_attacks(bishops: Bitboard, blockers: Bitboard) -> Bitboard {
+    let sliders = U64x4::from_array([bishops.0, bishops.0, 0, 0]);
+    let (fwd, bwd) = setwise_sliders(sliders, blockers);
+    let &[a, b, _, _] = (fwd | bwd).as_array();
+    Bitboard(a | b)
+}
+
+pub fn all_rook_attacks(rooks: Bitboard, blockers: Bitboard) -> Bitboard {
+    let sliders = U64x4::from_array([0, 0, rooks.0, rooks.0]);
+    let (fwd, bwd) = setwise_sliders(sliders, blockers);
+    let &[_, _, c, d] = (fwd | bwd).as_array();
+    Bitboard(c | d)
+}
+
 pub fn setwise_sliders(sliders: U64x4, blockers: Bitboard) -> (U64x4, U64x4) {
     let fwd_filters = U64x4::from_array([
         !Bitboard::A_FILE.0,
@@ -459,6 +473,31 @@ pub fn setwise_sliders(sliders: U64x4, blockers: Bitboard) -> (U64x4, U64x4) {
         (forward << shift_once) & fwd_filters,
         (backward >> shift_once) & bwd_filters,
     )
+}
+
+pub fn pawn_attacks(pawns: Bitboard, color: Color) -> Bitboard {
+    let b = match color {
+        White => pawns.north(),
+        Black => pawns.south(),
+    };
+    b.west() | b.east()
+}
+
+// TODO: Rewrite setwise slider gen to split by bishops/rooks instead of fwd/bwd?
+pub fn setwise_attacks_of(
+    piece: PieceType,
+    us: Color,
+    pieces: Bitboard,
+    blockers: Bitboard,
+) -> Bitboard {
+    match piece {
+        PieceType::Pawn => pawn_attacks(pieces, us),
+        PieceType::Knight => all_knight_attacks(pieces),
+        PieceType::Bishop => all_bishop_attacks(pieces, blockers),
+        PieceType::Rook => all_rook_attacks(pieces, blockers),
+        PieceType::Queen => all_slider_attacks(pieces, pieces, blockers),
+        PieceType::King => pieces.moore_neighbors(),
+    }
 }
 
 #[cfg(test)]
