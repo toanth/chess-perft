@@ -2,6 +2,7 @@ use crate::core::Color::{Black, White};
 #[cfg(all(feature = "pext-lookup", target_feature = "bmi2"))]
 use crate::core::Rank;
 use crate::core::{Bitboard, Color, File, NUM_PLAYERS, NUM_SQUARES, PieceType, Square};
+use std::simd::prelude::SimdUint;
 use std::simd::u64x4;
 #[cfg(all(feature = "pext-lookup", target_feature = "bmi2"))]
 use std::sync::LazyLock;
@@ -417,37 +418,34 @@ pub fn all_knight_attacks(knights: Bitboard) -> Bitboard {
     up | down
 }
 
-pub type U64x4 = std::simd::Simd<u64, 4>;
-
 pub fn all_slider_attacks(bishops: Bitboard, rooks: Bitboard, blockers: Bitboard) -> Bitboard {
-    let sliders = U64x4::from_array([bishops.0, bishops.0, rooks.0, rooks.0]);
+    let sliders = u64x4::from_array([bishops.0, bishops.0, rooks.0, rooks.0]);
     let (fwd, bwd) = setwise_sliders(sliders, blockers);
-    let &[a, b, c, d] = (fwd | bwd).as_array();
-    Bitboard(a | b | c | d)
+    Bitboard((fwd | bwd).reduce_or())
 }
 
 pub fn all_bishop_attacks(bishops: Bitboard, blockers: Bitboard) -> Bitboard {
-    let sliders = U64x4::from_array([bishops.0, bishops.0, 0, 0]);
+    let sliders = u64x4::from_array([bishops.0, bishops.0, 0, 0]);
     let (fwd, bwd) = setwise_sliders(sliders, blockers);
     let &[a, b, _, _] = (fwd | bwd).as_array();
     Bitboard(a | b)
 }
 
 pub fn all_rook_attacks(rooks: Bitboard, blockers: Bitboard) -> Bitboard {
-    let sliders = U64x4::from_array([0, 0, rooks.0, rooks.0]);
+    let sliders = u64x4::from_array([0, 0, rooks.0, rooks.0]);
     let (fwd, bwd) = setwise_sliders(sliders, blockers);
     let &[_, _, c, d] = (fwd | bwd).as_array();
     Bitboard(c | d)
 }
 
-pub fn setwise_sliders(sliders: U64x4, blockers: Bitboard) -> (U64x4, U64x4) {
-    let fwd_filters = U64x4::from_array([
+pub fn setwise_sliders(sliders: u64x4, blockers: Bitboard) -> (u64x4, u64x4) {
+    let fwd_filters = u64x4::from_array([
         !Bitboard::A_FILE.0,
         !Bitboard::H_FILE.0,
         !0,
         !Bitboard::A_FILE.0,
     ]);
-    let bwd_filters = U64x4::from_array([
+    let bwd_filters = u64x4::from_array([
         !Bitboard::H_FILE.0,
         !Bitboard::A_FILE.0,
         !0,
@@ -456,7 +454,7 @@ pub fn setwise_sliders(sliders: U64x4, blockers: Bitboard) -> (U64x4, U64x4) {
     let empty = u64x4::splat(!blockers.0);
     let mut forward = sliders;
     let mut backward = sliders;
-    let mut shift = U64x4::from_array([9, 7, 8, 1]);
+    let mut shift = u64x4::from_array([9, 7, 8, 1]);
     let shift_once = shift;
     let mut fwd_allowed = empty & fwd_filters;
     let mut bwd_allowed = empty & bwd_filters;
@@ -483,7 +481,7 @@ pub fn pawn_attacks(pawns: Bitboard, color: Color) -> Bitboard {
     b.west() | b.east()
 }
 
-// TODO: Rewrite setwise slider gen to split by bishops/rooks instead of fwd/bwd?
+#[inline]
 pub fn setwise_attacks_of(
     piece: PieceType,
     us: Color,

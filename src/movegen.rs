@@ -1,6 +1,6 @@
 use crate::attacks::{
     ANTI_DIAGONALS, BISHOPS, DIAGONALS, KINGS, KNIGHTS, PAWN_CAPTS, RAYS_EXCLUSIVE, RAYS_INCLUSIVE,
-    RAYS_INFINITE, ROOKS, U64x4, all_knight_attacks, all_slider_attacks, bishop_attacks,
+    RAYS_INFINITE, ROOKS, all_knight_attacks, all_slider_attacks, bishop_attacks,
     horizontal_attacks, pawn_attacks, queen_attacks, rook_attacks, setwise_attacks_of,
     setwise_sliders,
 };
@@ -11,6 +11,7 @@ use crate::moves::MoveFlags::{PromoBishop, PromoKnight, PromoQueen, PromoRook};
 use crate::moves::{Move, MoveFlags, MoveList};
 use crate::pos::Position;
 use std::simd::prelude::SimdUint;
+use std::simd::u64x4;
 
 pub trait MoveGenCallback {
     fn gen_attacks(&mut self, bb: Bitboard, src: Square, piece: PieceType, flag: MoveFlags);
@@ -100,272 +101,6 @@ impl Position {
         let mut res = 0;
         let callback = CountMovesCallback { ctr: &mut res };
         self.legal_moves_impl(callback);
-        res
-    }
-
-    pub fn num_grandchildren(&self) -> usize {
-        let mut res = 0;
-        let us = self.stm;
-        let null = self.null_move_info();
-
-        let king = self.king_sq(!us);
-        let our_king = self.king_sq(us);
-        let blockers = self.occupied_bb();
-        let (checking_us, our_pinned) = self.calc_checkers_and_pinned_to(our_king, us);
-        if checking_us != Bitboard(0) {
-            // TODO: Better implementation
-            let f = |m: Move| {
-                let mut child = *self;
-                child.make_move(m);
-                res += child.num_moves();
-            };
-            self.legal_moves_impl(MoveCallback { f });
-            return res;
-        }
-        debug_assert_eq!(null.checkers, Bitboard(0));
-        // TODO: Can do pawns separately, setwise
-        for piece in PieceType::iter() {
-            let src_bb = self.col_piece_bb(piece, us);
-            for src in src_bb {
-                let make_move = |dest: Square, flag: MoveFlags| {
-                    let m = Move::new(src, dest, piece, flag);
-                    let mut child = *self;
-                    child.make_move(m);
-                    child.num_moves()
-                };
-                let our_promo = if piece == Pawn {
-                    Bitboard::BACKRANK[!us]
-                } else {
-                    Bitboard(0)
-                };
-                let mut attacks = self.attacks_of(src, piece, blockers);
-                if piece == King {
-                    attacks &= !null.threats;
-                }
-                if our_pinned.has(src) {
-                    attacks &= RAYS_INFINITE[our_king][src];
-                }
-                let mut capturable = self.col_bb(!us);
-                if piece == Pawn
-                    && let Some(ep) = self.ep
-                {
-                    capturable |= ep.bb();
-                    if our_king.rank() == src.rank() {
-                        let blockers = blockers ^ src.bb() ^ ep.bb().pawn_push(!us);
-                        if rook_attacks(our_king, blockers).intersects(
-                            (self.piece_bb(Rook) | self.piece_bb(Queen)) & self.col_bb(!us),
-                        ) {
-                            attacks &= !ep.bb();
-                        }
-                    }
-                }
-                let captures = attacks & capturable;
-                for dest in captures & !our_promo {
-                    // TODO: Better impl
-                    res += make_move(dest, MoveFlags::Normal);
-                }
-                for dest in captures & our_promo {
-                    for flag in MoveFlags::promos() {
-                        res += make_move(dest, flag);
-                    }
-                }
-                // from now on, we ignore all capture moves.
-                let mut moves = attacks & !capturable & !self.col_bb(us);
-                res += moves.count_ones() * null.num_moves;
-                res += (moves & our_promo).count_ones() * 3 * null.num_moves;
-                let check_pin_moves = if null.can_check_pin.has(src) {
-                    // TODO: Better approximation
-                    moves
-                } else {
-                    moves & null.can_check_pin
-                };
-                let mut ignore_move = [Bitboard(0); 6];
-                let mut handle_check_pin = |dest: Square, flag: MoveFlags| {
-                    // TODO: Faster implementation?
-                    let mut child = *self;
-                    child.make_move(Move::new(src, dest, piece, flag));
-                    let (new_checkers, new_pinned) = child.calc_checkers_and_pinned_to(king, !us);
-                    if new_checkers != Bitboard(0) || new_pinned != null.pinned {
-                        // TODO: Better implementation
-                        res -= null.num_moves;
-                        res += child.num_moves();
-                        ignore_move[5.min(flag as usize)] |= dest.bb();
-                        return;
-                    }
-                    // for piece in pinned & !new_pinned {
-                    //     let attacks = child.attacks_of_piece_at(piece);
-                    //     res += (attacks & !RAYS_INFINITE[king][piece]).count_ones();
-                    // }
-                    // for piece in new_pinned & !pinned {
-                    //     let attacks = child.attacks_of_piece_at(piece);
-                    //     res -= (attacks & !RAYS_INFINITE[king][piece]).count_ones();
-                    // }
-                    // attacks of pinned pieces must be handled here entirely, because later code
-                    // is unable to see the new pins, so a move that (un)blocks a slider/pawn move, but also
-                    // pins that slider/pawn, would otherwise not be handled correctly
-                };
-                let double_pawn_push = if piece == Pawn {
-                    src.bb().pawn_push(us).pawn_push(us)
-                } else {
-                    Bitboard(0)
-                };
-                for dest in check_pin_moves & !our_promo & double_pawn_push {
-                    handle_check_pin(dest, MoveFlags::DoublePawnPush);
-                }
-                for dest in check_pin_moves & !our_promo & !double_pawn_push {
-                    handle_check_pin(dest, MoveFlags::Normal);
-                }
-                for dest in check_pin_moves & our_promo {
-                    for flag in MoveFlags::promos() {
-                        handle_check_pin(dest, flag);
-                    }
-                }
-
-                let kingzone = KINGS[king] & !self.col_bb(!us);
-                let kingzone_attacks = null.our_threats & kingzone;
-                let handle_kingzone_attack = |dest: Square, flag: MoveFlags| {
-                    let mut child = *self;
-                    child.make_move(Move::new(src, dest, piece, flag));
-                    // TODO: Don't need to calculate all attacks
-                    let new_attacks = child.all_attacks_of(us);
-                    let new_kingzone_attacks = new_attacks & kingzone;
-                    let mut res = kingzone_attacks.count_ones() as isize
-                        - new_kingzone_attacks.count_ones() as isize;
-                    for side in 0..2 {
-                        let can_castle = || {
-                            let Some(rook) = self.castling[!us][side] else {
-                                return false;
-                            };
-                            let castling_zone =
-                                RAYS_INCLUSIVE[king][Self::CASTLE_KING_DESTS[!us][side]];
-                            let rook_move =
-                                RAYS_INCLUSIVE[Self::CASTLE_ROOK_DESTS[!us][side]][rook];
-                            let blockers = child.occupied_bb() ^ king.bb() ^ rook.bb();
-                            !(blockers | new_attacks).intersects(castling_zone)
-                                && !blockers.intersects(rook_move)
-                                && !(new_attacks.has(rook) // TODO: Test only for rook sliders on same rank?
-                                    && child.calc_checkers_and_pinned_to(king, !us).1.has(rook))
-                        };
-                        let can_castle = can_castle();
-                        res -= null.can_castle[side] as isize;
-                        res += can_castle as isize;
-                    }
-                    res
-                };
-                let kingzone_attack_moves = if !null.can_attack_kingzone[piece].has(src) {
-                    moves & null.can_attack_kingzone[piece]
-                } else if piece == Pawn || piece == King {
-                    moves
-                } else {
-                    let blockers = blockers ^ src.bb();
-                    let attacks = setwise_attacks_of(piece, !us, null.kingzone, blockers)
-                        | null.can_attack_kingzone[piece];
-                    let move_away = moves
-                        & !attacks
-                        & !null.kingzone
-                        & !ignore_move[MoveFlags::Normal as usize];
-                    if let Some(sq) = move_away.clone().next() {
-                        let delta = handle_kingzone_attack(sq, MoveFlags::Normal);
-                        res = res.wrapping_add_signed(delta * move_away.count_ones() as isize);
-                    }
-                    moves & !move_away
-                };
-                for dest in
-                    kingzone_attack_moves & !our_promo & !ignore_move[MoveFlags::Normal as usize]
-                {
-                    res = res.wrapping_add_signed(handle_kingzone_attack(dest, MoveFlags::Normal));
-                }
-                for flag in MoveFlags::promos() {
-                    for dest in kingzone_attack_moves & our_promo & !ignore_move[flag as usize] {
-                        res = res.wrapping_add_signed(handle_kingzone_attack(dest, flag));
-                    }
-                }
-                moves &= !ignore_move[MoveFlags::Normal as usize];
-                let their_promo = Bitboard::BACKRANK[us];
-                let pawn_double_dest_free =
-                    null.pawn_push_block_double.pawn_push(!us) & !(self.occupied_bb() ^ src.bb());
-                let pawn_push_block_double = pawn_double_dest_free.pawn_push(us);
-                res -= (moves & pawn_push_block_double).count_ones();
-                res -= (moves & null.pawn_push_block).count_ones();
-                res += (moves & null.pawn_capt_west).count_ones();
-                res += (moves & null.pawn_capt_east).count_ones();
-                res -= (moves & null.pawn_push_block & their_promo).count_ones() * 3;
-                res += (moves & null.pawn_capt_west & their_promo).count_ones() * 3;
-                res += (moves & null.pawn_capt_east & their_promo).count_ones() * 3;
-                if null.pawn_push_block_double.has(src)
-                    && !blockers.intersects(src.bb().pawn_push(!us))
-                {
-                    res += (moves & !src.bb().pawn_push(!us)).count_ones();
-                }
-                res += null.pawn_push_block.has(src) as usize * moves.count_ones();
-                res -= null.pawn_capt_west.has(src) as usize * moves.count_ones();
-                res -= null.pawn_capt_east.has(src) as usize * moves.count_ones();
-                res +=
-                    (null.pawn_push_block & their_promo).has(src) as usize * 3 * moves.count_ones();
-                res -=
-                    (null.pawn_capt_west & their_promo).has(src) as usize * 3 * moves.count_ones();
-                res -=
-                    (null.pawn_capt_east & their_promo).has(src) as usize * 3 * moves.count_ones();
-
-                let affects_sliders = if null.relevant_slider_attacks.has(src) {
-                    moves
-                } else {
-                    moves & null.relevant_slider_attacks
-                };
-                // TODO: Moves where the src but not dest square is on a ray can be bulk counted
-                let handle_sliders = |dest: Square| {
-                    let blockers = blockers ^ src.bb() ^ dest.bb();
-                    let (new_fwd, new_bwd) = self.all_slider_moves(king, us, blockers, null.pinned);
-                    // TODO: This `& splat(!...)` can be done in `null_move_info`
-                    let not_them = U64x4::splat(!self.col_bb(!us).0);
-                    let lost_attacks = (null.fwd_sliders & !new_fwd & not_them)
-                        | (null.bwd_sliders & !new_bwd & not_them);
-                    let gained_attacks = (new_fwd & !null.fwd_sliders & not_them)
-                        | (new_bwd & !null.bwd_sliders & not_them);
-                    let lost = lost_attacks.count_ones().reduce_sum() as isize;
-                    let gained = gained_attacks.count_ones().reduce_sum() as isize;
-                    gained - lost
-                };
-                for dest in affects_sliders & !our_promo {
-                    res = res.wrapping_add_signed(handle_sliders(dest));
-                }
-                for promo in MoveFlags::promos() {
-                    for dest in affects_sliders & our_promo & !ignore_move[promo as usize] {
-                        res = res.wrapping_add_signed(handle_sliders(dest));
-                    }
-                }
-                // handle ep
-                if piece == Pawn
-                    && src.rank() == Rank::pawn_rank_for(us)
-                    && moves.intersects(Bitboard::rank(Rank::R4) | Bitboard::rank(Rank::R5))
-                {
-                    res += null.pawn_capt_west.intersects(src.bb().pawn_push(us)) as usize;
-                    res += null.pawn_capt_east.intersects(src.bb().pawn_push(us)) as usize;
-                }
-                // handle castling
-                if piece == King {
-                    for side in 0..2 {
-                        if let Some(rook) = self.castling_rook(
-                            us,
-                            side,
-                            our_king,
-                            blockers,
-                            null.threats,
-                            our_pinned,
-                        ) {
-                            let mut child = *self;
-                            let flag = if side == 0 {
-                                MoveFlags::CastleQueenside
-                            } else {
-                                MoveFlags::CastleKingside
-                            };
-                            child.make_move(Move::new(our_king, rook, King, flag));
-                            res += child.num_moves();
-                        }
-                    }
-                }
-            }
-        }
         res
     }
 
@@ -604,15 +339,281 @@ impl Position {
         us: Color,
         blockers: Bitboard,
         pinned: Bitboard,
-    ) -> (U64x4, U64x4) {
+    ) -> (u64x4, u64x4) {
         let bishop_sliders = (self.piece_bb(Bishop) | self.piece_bb(Queen)) & self.col_bb(!us);
         let rook_sliders = (self.piece_bb(Rook) | self.piece_bb(Queen)) & self.col_bb(!us);
         let diag = bishop_sliders & (!pinned | DIAGONALS[king]);
         let anti_diag = bishop_sliders & (!pinned | ANTI_DIAGONALS[king]);
         let vertical = rook_sliders & (!pinned | Bitboard::file(king.file()));
         let horizontal = rook_sliders & (!pinned | Bitboard::rank(king.rank()));
-        let sliders = U64x4::from_array([diag.0, anti_diag.0, vertical.0, horizontal.0]);
+        let sliders = u64x4::from_array([diag.0, anti_diag.0, vertical.0, horizontal.0]);
         setwise_sliders(sliders, blockers)
+    }
+
+    pub fn num_grandchildren(&self) -> usize {
+        let mut res = 0;
+        let us = self.stm;
+        let null = self.null_move_info();
+
+        let king = self.king_sq(!us);
+        let our_king = self.king_sq(us);
+        let blockers = self.occupied_bb();
+        let (checking_us, our_pinned) = self.calc_checkers_and_pinned_to(our_king, us);
+        if checking_us != Bitboard(0) {
+            // TODO: Better implementation
+            let f = |m: Move| {
+                let mut child = *self;
+                child.make_move(m);
+                res += child.num_moves();
+            };
+            self.legal_moves_impl(MoveCallback { f });
+            return res;
+        }
+        debug_assert_eq!(null.checkers, Bitboard(0));
+        // TODO: Can do pawns separately, setwise
+        for piece in PieceType::iter() {
+            let src_bb = self.col_piece_bb(piece, us);
+            for src in src_bb {
+                let make_move = |dest: Square, flag: MoveFlags| {
+                    let m = Move::new(src, dest, piece, flag);
+                    let mut child = *self;
+                    child.make_move(m);
+                    child.num_moves()
+                };
+                let our_promo = if piece == Pawn {
+                    Bitboard::BACKRANK[!us]
+                } else {
+                    Bitboard(0)
+                };
+                let mut attacks = self.attacks_of(src, piece, blockers);
+                if piece == King {
+                    attacks &= !null.threats;
+                }
+                if our_pinned.has(src) {
+                    attacks &= RAYS_INFINITE[our_king][src];
+                }
+                let mut capturable = self.col_bb(!us);
+                if piece == Pawn
+                    && let Some(ep) = self.ep
+                {
+                    capturable |= ep.bb();
+                    if our_king.rank() == src.rank() {
+                        let blockers = blockers ^ src.bb() ^ ep.bb().pawn_push(!us);
+                        if rook_attacks(our_king, blockers).intersects(
+                            (self.piece_bb(Rook) | self.piece_bb(Queen)) & self.col_bb(!us),
+                        ) {
+                            attacks &= !ep.bb();
+                        }
+                    }
+                }
+                let captures = attacks & capturable;
+                for dest in captures & !our_promo {
+                    // TODO: Better impl
+                    res += make_move(dest, MoveFlags::Normal);
+                }
+                for dest in captures & our_promo {
+                    for flag in MoveFlags::promos() {
+                        res += make_move(dest, flag);
+                    }
+                }
+                // from now on, we ignore all capture moves.
+                let mut moves = attacks & !capturable & !self.col_bb(us);
+                res += moves.count_ones() * null.num_moves;
+                res += (moves & our_promo).count_ones() * 3 * null.num_moves;
+                let check_pin_moves = if null.can_check_pin.has(src) {
+                    // TODO: Better approximation
+                    moves
+                } else {
+                    moves & null.can_check_pin
+                };
+                let mut ignore_move = [Bitboard(0); 6];
+                let mut handle_check_pin = |dest: Square, flag: MoveFlags| {
+                    // TODO: Faster implementation?
+                    let mut child = *self;
+                    child.make_move(Move::new(src, dest, piece, flag));
+                    let (new_checkers, new_pinned) = child.calc_checkers_and_pinned_to(king, !us);
+                    if new_checkers != Bitboard(0) || new_pinned != null.pinned {
+                        // TODO: Better implementation
+                        res -= null.num_moves;
+                        res += child.num_moves();
+                        ignore_move[5.min(flag as usize)] |= dest.bb();
+                        return;
+                    }
+                    // for piece in pinned & !new_pinned {
+                    //     let attacks = child.attacks_of_piece_at(piece);
+                    //     res += (attacks & !RAYS_INFINITE[king][piece]).count_ones();
+                    // }
+                    // for piece in new_pinned & !pinned {
+                    //     let attacks = child.attacks_of_piece_at(piece);
+                    //     res -= (attacks & !RAYS_INFINITE[king][piece]).count_ones();
+                    // }
+                    // attacks of pinned pieces must be handled here entirely, because later code
+                    // is unable to see the new pins, so a move that (un)blocks a slider/pawn move, but also
+                    // pins that slider/pawn, would otherwise not be handled correctly
+                };
+                let double_pawn_push = if piece == Pawn {
+                    src.bb().pawn_push(us).pawn_push(us)
+                } else {
+                    Bitboard(0)
+                };
+                for dest in check_pin_moves & !our_promo & double_pawn_push {
+                    handle_check_pin(dest, MoveFlags::DoublePawnPush);
+                }
+                for dest in check_pin_moves & !our_promo & !double_pawn_push {
+                    handle_check_pin(dest, MoveFlags::Normal);
+                }
+                for dest in check_pin_moves & our_promo {
+                    for flag in MoveFlags::promos() {
+                        handle_check_pin(dest, flag);
+                    }
+                }
+
+                let kingzone = KINGS[king] & !self.col_bb(!us);
+                let kingzone_attacks = null.our_threats & kingzone;
+                let handle_kingzone_attack = |dest: Square, flag: MoveFlags| {
+                    let mut child = *self;
+                    child.make_move(Move::new(src, dest, piece, flag));
+                    // TODO: Don't need to calculate all attacks
+                    let new_attacks = child.all_attacks_of(us);
+                    let new_kingzone_attacks = new_attacks & kingzone;
+                    let mut res = kingzone_attacks.count_ones() as isize
+                        - new_kingzone_attacks.count_ones() as isize;
+                    for side in 0..2 {
+                        let can_castle = || {
+                            let Some(rook) = self.castling[!us][side] else {
+                                return false;
+                            };
+                            let castling_zone =
+                                RAYS_INCLUSIVE[king][Self::CASTLE_KING_DESTS[!us][side]];
+                            let rook_move =
+                                RAYS_INCLUSIVE[Self::CASTLE_ROOK_DESTS[!us][side]][rook];
+                            let blockers = child.occupied_bb() ^ king.bb() ^ rook.bb();
+                            !(blockers | new_attacks).intersects(castling_zone)
+                                && !blockers.intersects(rook_move)
+                                && !(new_attacks.has(rook) // TODO: Test only for rook sliders on same rank?
+                                    && child.calc_checkers_and_pinned_to(king, !us).1.has(rook))
+                        };
+                        let can_castle = can_castle();
+                        res -= null.can_castle[side] as isize;
+                        res += can_castle as isize;
+                    }
+                    res
+                };
+                let kingzone_attack_moves = if !null.can_attack_kingzone[piece].has(src) {
+                    moves & null.can_attack_kingzone[piece]
+                } else if piece == Pawn || piece == King {
+                    moves
+                } else {
+                    let blockers = blockers ^ src.bb();
+                    let attacks = setwise_attacks_of(piece, !us, null.kingzone, blockers)
+                        | null.can_attack_kingzone[piece];
+                    let move_away = moves
+                        & !attacks
+                        & !null.kingzone
+                        & !ignore_move[MoveFlags::Normal as usize];
+                    if let Some(sq) = move_away.clone().next() {
+                        let delta = handle_kingzone_attack(sq, MoveFlags::Normal);
+                        res = res.wrapping_add_signed(delta * move_away.count_ones() as isize);
+                    }
+                    moves & !move_away
+                };
+                for dest in
+                    kingzone_attack_moves & !our_promo & !ignore_move[MoveFlags::Normal as usize]
+                {
+                    res = res.wrapping_add_signed(handle_kingzone_attack(dest, MoveFlags::Normal));
+                }
+                for flag in MoveFlags::promos() {
+                    for dest in kingzone_attack_moves & our_promo & !ignore_move[flag as usize] {
+                        res = res.wrapping_add_signed(handle_kingzone_attack(dest, flag));
+                    }
+                }
+                moves &= !ignore_move[MoveFlags::Normal as usize];
+                let their_promo = Bitboard::BACKRANK[us];
+                let pawn_double_dest_free =
+                    null.pawn_push_block_double.pawn_push(!us) & !(self.occupied_bb() ^ src.bb());
+                let pawn_push_block_double = pawn_double_dest_free.pawn_push(us);
+                res -= (moves & pawn_push_block_double).count_ones();
+                res -= (moves & null.pawn_push_block).count_ones();
+                res += (moves & null.pawn_capt_west).count_ones();
+                res += (moves & null.pawn_capt_east).count_ones();
+                res -= (moves & null.pawn_push_block & their_promo).count_ones() * 3;
+                res += (moves & null.pawn_capt_west & their_promo).count_ones() * 3;
+                res += (moves & null.pawn_capt_east & their_promo).count_ones() * 3;
+                if null.pawn_push_block_double.has(src)
+                    && !blockers.intersects(src.bb().pawn_push(!us))
+                {
+                    res += (moves & !src.bb().pawn_push(!us)).count_ones();
+                }
+                res += null.pawn_push_block.has(src) as usize * moves.count_ones();
+                res -= null.pawn_capt_west.has(src) as usize * moves.count_ones();
+                res -= null.pawn_capt_east.has(src) as usize * moves.count_ones();
+                res +=
+                    (null.pawn_push_block & their_promo).has(src) as usize * 3 * moves.count_ones();
+                res -=
+                    (null.pawn_capt_west & their_promo).has(src) as usize * 3 * moves.count_ones();
+                res -=
+                    (null.pawn_capt_east & their_promo).has(src) as usize * 3 * moves.count_ones();
+
+                let affects_sliders = if null.relevant_slider_attacks.has(src) {
+                    moves
+                } else {
+                    moves & null.relevant_slider_attacks
+                };
+                // TODO: Moves where the src but not dest square is on a ray can be bulk counted
+                let handle_sliders = |dest: Square| {
+                    let blockers = blockers ^ src.bb() ^ dest.bb();
+                    let (new_fwd, new_bwd) = self.all_slider_moves(king, us, blockers, null.pinned);
+                    // TODO: This `& splat(!...)` can be done in `null_move_info`
+                    let not_them = u64x4::splat(!self.col_bb(!us).0);
+                    let lost_attacks = (null.fwd_sliders & !new_fwd & not_them)
+                        | (null.bwd_sliders & !new_bwd & not_them);
+                    let gained_attacks = (new_fwd & !null.fwd_sliders & not_them)
+                        | (new_bwd & !null.bwd_sliders & not_them);
+                    let lost = lost_attacks.count_ones().reduce_sum() as isize;
+                    let gained = gained_attacks.count_ones().reduce_sum() as isize;
+                    gained - lost
+                };
+                for dest in affects_sliders & !our_promo {
+                    res = res.wrapping_add_signed(handle_sliders(dest));
+                }
+                for promo in MoveFlags::promos() {
+                    for dest in affects_sliders & our_promo & !ignore_move[promo as usize] {
+                        res = res.wrapping_add_signed(handle_sliders(dest));
+                    }
+                }
+                // handle ep
+                if piece == Pawn
+                    && src.rank() == Rank::pawn_rank_for(us)
+                    && moves.intersects(Bitboard::rank(Rank::R4) | Bitboard::rank(Rank::R5))
+                {
+                    res += null.pawn_capt_west.intersects(src.bb().pawn_push(us)) as usize;
+                    res += null.pawn_capt_east.intersects(src.bb().pawn_push(us)) as usize;
+                }
+                // handle castling
+                if piece == King {
+                    for side in 0..2 {
+                        if let Some(rook) = self.castling_rook(
+                            us,
+                            side,
+                            our_king,
+                            blockers,
+                            null.threats,
+                            our_pinned,
+                        ) {
+                            let mut child = *self;
+                            let flag = if side == 0 {
+                                MoveFlags::CastleQueenside
+                            } else {
+                                MoveFlags::CastleKingside
+                            };
+                            child.make_move(Move::new(our_king, rook, King, flag));
+                            res += child.num_moves();
+                        }
+                    }
+                }
+            }
+        }
+        res
     }
 
     fn null_move_info(mut self) -> NullMoveInfo {
@@ -625,7 +626,7 @@ impl Position {
         let (checkers, pinned) = self.calc_checkers_and_pinned_to(king, !us);
         let our_bishop_sliders = (self.piece_bb(Bishop) | self.piece_bb(Queen)) & self.col_bb(us);
         let our_rook_sliders = (self.piece_bb(Rook) | self.piece_bb(Queen)) & self.col_bb(us);
-        let our_sliders = U64x4::from_array([
+        let our_sliders = u64x4::from_array([
             our_bishop_sliders.0,
             our_bishop_sliders.0,
             our_rook_sliders.0,
@@ -669,7 +670,7 @@ impl Position {
             }
             common |= rook_move;
         }
-        let (fwd, bwd) = setwise_sliders(U64x4::splat(kingzone.0), blockers);
+        let (fwd, bwd) = setwise_sliders(u64x4::splat(kingzone.0), blockers);
         let slider_attacks = fwd | bwd;
         let discovered = (fwd & our_bwd) | (bwd & our_fwd);
         let [disc_diag, disc_anti_diag, disc_vert, disc_horiz] = discovered.to_array();
@@ -719,14 +720,14 @@ impl Position {
         let pawn_push_block_double = double_pushable;
         // num_moves += push.count_ones();
         let (fwd_sliders, bwd_sliders) = self.all_slider_moves(king, us, blockers, pinned);
-        let relevant_fwd = U64x4::from_array([
+        let relevant_fwd = u64x4::from_array([
             !(Bitboard::H_FILE | Bitboard::RANK_8).0,
             !(Bitboard::A_FILE | Bitboard::RANK_8).0,
             !Bitboard::RANK_8.0,
             !Bitboard::H_FILE.0,
         ]);
 
-        let relevant_bwd = U64x4::from_array([
+        let relevant_bwd = u64x4::from_array([
             !(Bitboard::A_FILE | Bitboard::RANK_1).0,
             !(Bitboard::H_FILE | Bitboard::RANK_1).0,
             !Bitboard::RANK_1.0,
@@ -768,8 +769,8 @@ struct NullMoveInfo {
     num_moves: usize,
     threats: Bitboard,
     our_threats: Bitboard,
-    fwd_sliders: U64x4,
-    bwd_sliders: U64x4,
+    fwd_sliders: u64x4,
+    bwd_sliders: u64x4,
     relevant_slider_attacks: Bitboard,
     pawn_push_block_double: Bitboard,
     pawn_push_block: Bitboard,
