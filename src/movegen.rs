@@ -445,11 +445,11 @@ impl Position {
                 let mut moves = attacks & !capturable & !self.col_bb(us);
                 res += moves.count_ones() * null.num_moves;
                 res += (moves & our_promo).count_ones() * 3 * null.num_moves;
-                let check_pin_moves = if null.can_check_pin.has(src) {
+                let check_pin_moves = if null.can_check_pin[piece].has(src) {
                     // TODO: Better approximation
                     moves
                 } else {
-                    moves & null.can_check_pin
+                    moves & null.can_check_pin[piece]
                 };
                 let mut ignore_move = [Bitboard(0); 6];
                 let mut handle_check_pin = |dest: Square, flag: MoveFlags| {
@@ -674,8 +674,6 @@ impl Position {
             self.castling_rook(!us, 1, king, blockers, our_threats, pinned)
                 .is_some(),
         ];
-        let can_check_pin = queen_attacks(king, self.col_bb(us)) | KNIGHTS[king];
-
         // ** kingzone attacks **
         let mut kingzone = KINGS[king] & !self.col_bb(!us);
         let mut common = Bitboard(0);
@@ -700,20 +698,19 @@ impl Position {
         let disc_rook = Bitboard(disc_vert | disc_horiz);
         common |= disc_bishop | disc_rook;
         let [diag, anti_diag, vert, horiz] = slider_attacks.to_array();
-        let bishop_attacks = Bitboard(diag | anti_diag);
+        let bishop_attack = Bitboard(diag | anti_diag);
         // can be non-zero outside the kingzone because the castling zone is part of the kingzone, so it's not convex
-        let rook_attacks = Bitboard(vert | horiz);
+        let rook_attack = Bitboard(vert | horiz);
         let both_bishop = Bitboard(diag & anti_diag);
         let both_rook = Bitboard(vert & horiz);
-        let slider_attacks = bishop_attacks | rook_attacks;
+        let slider_attacks = bishop_attack | rook_attack;
         // TODO: currently implemented with a loop over knights, which should be much slower than a setwise impl here
         let knight_attacks = all_knight_attacks(kingzone);
         let kingzone_pawn_attacks = pawn_attacks(kingzone, !us) | kingzone.pawn_push(!us);
         let promo = (slider_attacks | knight_attacks)
             & (Bitboard::rank(Rank::pawn_rank_for(!us)) | Bitboard::BACKRANKS);
-        let bishop_can_attack =
-            (common | bishop_attacks) & (!disc_bishop | disc_rook | both_bishop);
-        let rook_can_attack = (common | rook_attacks) & (!disc_rook | disc_bishop | both_rook);
+        let bishop_can_attack = (common | bishop_attack) & (!disc_bishop | disc_rook | both_bishop);
+        let rook_can_attack = (common | rook_attack) & (!disc_rook | disc_bishop | both_rook);
         let can_attack_kingzone = [
             common | kingzone_pawn_attacks | promo,
             common | knight_attacks,
@@ -723,6 +720,30 @@ impl Position {
             common | kingzone.moore_neighbors(),
         ];
         // ** end of kingzone attacks **
+
+        let bishop_check = bishop_attacks(king, blockers);
+        let rook_check = rook_attacks(king, blockers);
+        let queen_check = bishop_check | rook_check;
+        let possible_pinned = queen_check & self.col_bb(!us);
+        let bishop_pins = bishop_attacks(king, blockers ^ possible_pinned);
+        let rook_pins = rook_attacks(king, blockers ^ possible_pinned);
+        let mut maybe_discovered = Bitboard(0);
+        if ROOKS[king].intersects(our_rook_sliders) {
+            maybe_discovered |= rook_pins;
+        }
+        if BISHOPS[king].intersects(our_bishop_sliders) {
+            maybe_discovered |= bishop_pins;
+        }
+        let can_check_pin = [
+            maybe_discovered
+                | pawn_attacks(king.bb(), !us)
+                | (Bitboard::BACKRANKS & (KNIGHTS[king] | ROOKS[king] | BISHOPS[king])),
+            maybe_discovered | KNIGHTS[king],
+            maybe_discovered | bishop_pins,
+            maybe_discovered | rook_pins,
+            bishop_pins | rook_pins,
+            maybe_discovered,
+        ];
 
         let pawns = self.col_piece_bb(Pawn, !us);
         let diags = if !us == White {
@@ -799,10 +820,11 @@ struct NullMoveInfo {
     checkers: Bitboard,
     pinned: Bitboard,
     can_castle: [bool; 2],
-    // if the `src.bb() | dest.bb()` bitboard of a move intersects this, we need to recompute checkers and pinned pieces.
-    can_check_pin: Bitboard,
+    // includes the castling zone if castling is (or could become) legal
+    kingzone: Bitboard,
     // if the `src.bb() | dest.bb()` bitboard of moving a `piece` intersects `can_attack_kingzone[piece]`, we need to
     // recompute kingzone attacks to determine whether king moves have become illegal pseudolegal.
     can_attack_kingzone: [Bitboard; NUM_PIECES],
-    kingzone: Bitboard,
+    // if the `src.bb() | dest.bb()` bitboard of a move intersects this, we need to recompute checkers and pinned pieces.
+    can_check_pin: [Bitboard; NUM_PIECES],
 }
