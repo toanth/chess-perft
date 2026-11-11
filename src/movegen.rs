@@ -98,18 +98,44 @@ impl Position {
     }
 
     pub fn num_moves(&self) -> usize {
+        let us = self.stm;
+        let king = self.king_sq(us);
+        let (checkers, pinned) = self.calc_checkers_and_pinned_to(king, us);
+        let their_attacks = self.all_attacks_of(!us);
+        self.num_moves_impl(us, checkers, pinned, their_attacks)
+    }
+
+    pub fn num_moves_impl(
+        &self,
+        us: Color,
+        checkers: Bitboard,
+        pinned: Bitboard,
+        their_attacks: Bitboard,
+    ) -> usize {
         let mut res = 0;
         let callback = CountMovesCallback { ctr: &mut res };
-        self.legal_moves_impl(callback);
+        self.legal_moves_for(us, callback, checkers, pinned, their_attacks);
         res
     }
 
-    pub fn legal_moves_impl<C: MoveGenCallback>(&self, mut callback: C) {
+    pub fn legal_moves_impl<C: MoveGenCallback>(&self, callback: C) {
         let us = self.stm;
         let king = self.king_sq(us);
-        let our_pieces = self.board.colors[us];
         let (checkers, pinned) = self.calc_checkers_and_pinned_to(king, us);
         let their_attacks = self.all_attacks_of(!us);
+        self.legal_moves_for(us, callback, checkers, pinned, their_attacks)
+    }
+
+    pub fn legal_moves_for<C: MoveGenCallback>(
+        &self,
+        us: Color,
+        mut callback: C,
+        checkers: Bitboard,
+        pinned: Bitboard,
+        their_attacks: Bitboard,
+    ) {
+        let king = self.king_sq(us);
+        let our_pieces = self.board.colors[us];
         callback.gen_attacks(
             KINGS[king] & !our_pieces & !their_attacks,
             king,
@@ -205,7 +231,6 @@ impl Position {
         check_ray: Bitboard,
         callback: &mut impl MoveGenCallback,
     ) {
-        debug_assert_eq!(WHITE, self.stm == White);
         let us = if WHITE { White } else { Black };
         let king = self.king_sq(us);
         let blockers = self.occupied_bb();
@@ -619,7 +644,6 @@ impl Position {
     fn null_move_info(mut self) -> NullMoveInfo {
         let us = self.stm;
         // TODO: Can probably get rid of this (as well as the copy) when getting rid of num_moves()
-        self.stm = !self.stm;
         self.ep = None;
         let king = self.king_sq(!us);
         let blockers = self.occupied_bb();
@@ -650,8 +674,6 @@ impl Position {
             self.castling_rook(!us, 1, king, blockers, our_threats, pinned)
                 .is_some(),
         ];
-        // TODO: This does a lot of repeated work
-        let num_moves = self.num_moves();
         let can_check_pin = queen_attacks(king, self.col_bb(us)) | KNIGHTS[king];
 
         // ** kingzone attacks **
@@ -736,11 +758,9 @@ impl Position {
 
         let relevant_slider_attacks = (fwd_sliders & relevant_fwd) | (bwd_sliders & relevant_bwd);
         let relevant_slider_attacks = Bitboard(relevant_slider_attacks.reduce_or());
-        // num_moves += Bitboard(a).count_ones()
-        //     + Bitboard(b).count_ones()
-        //     + Bitboard(c).count_ones()
-        //     + Bitboard(d).count_ones();
+
         // TODO: Don't recompute here; we already have num_moves and relevant slider attacks
+        let num_moves = self.num_moves_impl(!us, checkers, pinned, our_threats);
         let threats = self.all_attacks_of(!us);
 
         NullMoveInfo {
