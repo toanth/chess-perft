@@ -2,6 +2,7 @@ use crate::movegen::MoveCallback;
 use crate::moves::Move;
 use crate::perft::BulkCounting::{Bulk, NoBulk};
 use crate::pos::Position;
+use rayon::prelude::*;
 use std::fmt;
 use std::fmt::Display;
 use std::marker::ConstParamTy;
@@ -13,7 +14,19 @@ pub enum BulkCounting {
     Bulk,
 }
 
-pub fn perft_impl<const B: BulkCounting>(pos: Position, depth: usize) -> u64 {
+#[derive(Debug, Copy, Clone, Eq, PartialEq)]
+pub enum Parallelize {
+    Parallel,
+    SingleThreaded,
+}
+
+const MIN_PARALLELIZE_DEPTH: usize = 4;
+
+pub fn perft_impl<const B: BulkCounting>(
+    pos: Position,
+    depth: usize,
+    parallelize: Parallelize,
+) -> u64 {
     if B == NoBulk && depth == 0 {
         return 1;
     } else if B == Bulk {
@@ -26,32 +39,55 @@ pub fn perft_impl<const B: BulkCounting>(pos: Position, depth: usize) -> u64 {
     let f = |m: Move| {
         let mut new_pos = pos;
         new_pos.make_move(m);
-        res += perft_impl::<B>(new_pos, depth - 1);
+        res += perft_impl::<B>(new_pos, depth - 1, parallelize);
     };
-    pos.legal_moves_impl(MoveCallback { f });
+    if parallelize == Parallelize::Parallel && depth >= MIN_PARALLELIZE_DEPTH {
+        let moves = pos.legal_moves();
+        res = moves
+            .par_iter()
+            .map(|&m| {
+                let mut child = pos;
+                child.make_move(m);
+                perft_impl::<B>(child, depth - 1, parallelize)
+            })
+            .sum();
+    } else {
+        pos.legal_moves_impl(MoveCallback { f });
+    }
     res
 }
 
 #[allow(dead_code)]
-pub fn perft(pos: Position, depth: usize, bulk: BulkCounting) -> PerftRes {
+pub fn perft(
+    pos: Position,
+    depth: usize,
+    bulk: BulkCounting,
+    parallelize: Parallelize,
+) -> PerftRes {
     let start = Instant::now();
     let nodes = if bulk == NoBulk {
-        perft_impl::<{ NoBulk }>(pos, depth)
+        perft_impl::<{ NoBulk }>(pos, depth, parallelize)
     } else if depth == 0 {
         1
     } else if depth == 1 {
         pos.num_moves() as u64
     } else {
-        perft_impl::<{ Bulk }>(pos, depth)
+        perft_impl::<{ Bulk }>(pos, depth, parallelize)
     };
     PerftRes {
         time: start.elapsed(),
         nodes,
         depth,
+        parallelize,
     }
 }
 
-pub fn splitperft(pos: Position, depth: usize, bulk: BulkCounting) -> SplitPerftRes {
+pub fn splitperft(
+    pos: Position,
+    depth: usize,
+    bulk: BulkCounting,
+    parallelize: Parallelize,
+) -> SplitPerftRes {
     assert!(depth > 0);
     let mut children = vec![];
     let mut nodes = 0;
@@ -63,18 +99,23 @@ pub fn splitperft(pos: Position, depth: usize, bulk: BulkCounting) -> SplitPerft
             let mut child = pos;
             child.make_move(m);
             if bulk == NoBulk {
-                perft_impl::<{ NoBulk }>(child, depth - 1)
+                perft_impl::<{ NoBulk }>(child, depth - 1, parallelize)
             } else if depth == 2 {
                 child.num_moves() as u64
             } else {
-                perft_impl::<{ Bulk }>(child, depth - 1)
+                perft_impl::<{ Bulk }>(child, depth - 1, parallelize)
             }
         };
         nodes += child_nodes;
         children.push((m, child_nodes));
     }
     let time = start.elapsed();
-    let perft_res = PerftRes { time, nodes, depth };
+    let perft_res = PerftRes {
+        time,
+        nodes,
+        depth,
+        parallelize,
+    };
     SplitPerftRes {
         perft_res,
         children,
@@ -109,15 +150,20 @@ pub struct PerftRes {
     pub time: Duration,
     pub nodes: u64,
     pub depth: usize,
+    pub parallelize: Parallelize,
 }
 
 impl Display for PerftRes {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let time = format_time(self.time);
         let nps = format_nps(self.nodes, self.time);
+        let parallel = match self.parallelize {
+            Parallelize::Parallel => " parallel",
+            Parallelize::SingleThreaded => "",
+        };
         write!(
             f,
-            "Finished perft depth {depth} in {time} ({nps}nps)\nNodes: {nodes}",
+            "Finished{parallel} perft depth {depth} in {time} ({nps}nps)\nNodes: {nodes}",
             depth = self.depth,
             nodes = self.nodes,
         )
@@ -139,9 +185,13 @@ impl Display for SplitPerftRes {
         let time = self.perft_res.time;
         let nps = format_nps(nodes, time);
         let time = format_time(time);
+        let parallel = match self.perft_res.parallelize {
+            Parallelize::Parallel => " parallel",
+            Parallelize::SingleThreaded => "",
+        };
         write!(
             f,
-            "Finished splitperft depth {depth} with {children} children in {time} ({nps}nps)\nNodes: {nodes}",
+            "Finished{parallel} splitperft depth {depth} with {children} children in {time} ({nps}nps)\nNodes: {nodes}",
             depth = self.perft_res.depth,
             children = self.children.len(),
         )?;

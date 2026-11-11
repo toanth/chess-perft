@@ -9,6 +9,7 @@
 use crate::core::Res;
 use crate::moves::Move;
 use crate::perft::BulkCounting::{Bulk, NoBulk};
+use crate::perft::Parallelize::{Parallel, SingleThreaded};
 use crate::perft::{BulkCounting, PerftRes, perft_impl, splitperft};
 use crate::pos::Position;
 use crate::test_positions::{ExpectedPerftRes, STANDARD_FENS};
@@ -70,7 +71,17 @@ fn handle_input(mut line: &str, pos: &mut Position) -> Res<ControlFlow<()>> {
         }
     };
     parse_bulk(&mut line);
-
+    let mut parallelize = SingleThreaded;
+    let mut parse_parallelize = |line: &mut &str| {
+        if let Some(rest) = line
+            .strip_prefix("parallel")
+            .or_else(|| line.strip_prefix("p"))
+        {
+            parallelize = Parallel;
+            *line = rest.trim_ascii();
+        }
+    };
+    parse_parallelize(&mut line);
     line = line.strip_prefix("go ").unwrap_or(line);
     line = line.strip_prefix("perft ").unwrap_or(line);
     line = line.strip_prefix("depth ").unwrap_or(line);
@@ -80,10 +91,11 @@ fn handle_input(mut line: &str, pos: &mut Position) -> Res<ControlFlow<()>> {
         .parse::<usize>()
         .map_err(|_| format!("Failed to parse depth '{depth}'"))?;
     parse_bulk(&mut fen);
+    parse_parallelize(&mut fen);
     if !fen.is_empty() {
         *pos = parse_pos(fen)?;
     }
-    println!("{}", splitperft(*pos, depth, bulk));
+    println!("{}", splitperft(*pos, depth, bulk, parallelize));
     Ok(Continue(()))
 }
 
@@ -141,8 +153,12 @@ fn benchmark(bulk: BulkCounting) {
         let depth = r.res.iter().rposition(|&n| n <= max_nodes).unwrap();
         let before = Instant::now();
         let perft_res = match bulk {
-            NoBulk => perft_impl::<{ NoBulk }>(Position::from_fen(r.fen).unwrap(), depth),
-            Bulk => perft_impl::<{ Bulk }>(Position::from_fen(r.fen).unwrap(), depth),
+            NoBulk => {
+                perft_impl::<{ NoBulk }>(Position::from_fen(r.fen).unwrap(), depth, SingleThreaded)
+            }
+            Bulk => {
+                perft_impl::<{ Bulk }>(Position::from_fen(r.fen).unwrap(), depth, SingleThreaded)
+            }
         };
         nodes += perft_res;
         let elapsed = before.elapsed().as_secs_f64();
@@ -159,6 +175,7 @@ fn benchmark(bulk: BulkCounting) {
         time,
         nodes,
         depth: min_depth,
+        parallelize: SingleThreaded,
     };
     nps.sort_by(|(a_nps, _), (b_nps, _)| f64::total_cmp(a_nps, b_nps));
     let _fens = nps.iter().map(|(_, fen)| *fen).collect::<Vec<_>>();

@@ -1,6 +1,7 @@
 use crate::moves::Move;
 use crate::perft::BulkCounting::Bulk;
-use crate::perft::perft;
+use crate::perft::Parallelize::{Parallel, SingleThreaded};
+use crate::perft::{Parallelize, perft};
 use crate::pos::Position;
 use crate::test_positions::{
     CHESS_960_FENS, CUSTOM_FENS, ExpectedPerftRes, INVALID, STANDARD_FENS,
@@ -15,7 +16,7 @@ fn simple_test() {
     let mut pos = Position::from_fen("    8/7r/8/K1k5/8/8/4p3/8 b - - 10 11").unwrap();
     let mov = Move::parse("e2e1q", &pos).unwrap();
     pos.make_move(mov);
-    let res = perft(pos, 5, Bulk);
+    let res = perft(pos, 5, Bulk, SingleThreaded);
     assert_eq!(res.nodes, 15010);
 }
 
@@ -24,7 +25,7 @@ fn simple_testpos() {
     let pos = Position::from_fen("8/8/8/8/8/1K6/p1N5/1k6 w - - 0 1").unwrap();
     let expected = [1, 11, 60, 542, 3980, 37102];
     for (depth, nodes) in expected.into_iter().enumerate() {
-        let res = perft(pos, depth, Bulk);
+        let res = perft(pos, depth, Bulk, SingleThreaded);
         assert_eq!(res.nodes, nodes, "{depth}");
     }
 }
@@ -34,19 +35,19 @@ fn kiwipete_test() {
     let pos =
         Position::from_fen("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1")
             .unwrap();
-    let res = perft(pos, 4, Bulk);
+    let res = perft(pos, 4, Bulk, Parallel);
     assert_eq!(res.nodes, 4_085_603);
     // kiwipete after white castles (cheaper to run than increasing the depth of kiwipete, and failed perft once in motors), Bulk
     let pos =
         Position::from_fen("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R4RK1 b kq - 1 1")
             .unwrap();
-    let res = perft(pos, 4, Bulk);
+    let res = perft(pos, 4, Bulk, Parallel);
     assert_eq!(res.nodes, 4_119_629);
     // kiwipete after white plays a2a3
     let pos =
         Position::from_fen("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/P1N2Q1p/1PPBBPPP/R3K2R b KQkq - 0 1")
             .unwrap();
-    let res = perft(pos, 4, Bulk);
+    let res = perft(pos, 4, Bulk, Parallel);
     assert_eq!(res.nodes, 4_627_439);
 }
 
@@ -55,15 +56,15 @@ fn leonids_position_test() {
     let pos =
         Position::from_fen("q2k2q1/2nqn2b/1n1P1n1b/2rnr2Q/1NQ1QN1Q/3Q3B/2RQR2B/Q2K2Q1 w - - 0 1")
             .unwrap();
-    let res = perft(pos, 1, Bulk);
+    let res = perft(pos, 1, Bulk, SingleThreaded);
     assert_eq!(res.nodes, 99);
     assert!(res.time.as_millis() <= 20);
-    let res = perft(pos, 2, Bulk);
+    let res = perft(pos, 2, Bulk, SingleThreaded);
     assert_eq!(res.nodes, 6271);
-    let res = perft(pos, 3, Bulk);
+    let res = perft(pos, 3, Bulk, SingleThreaded);
     assert_eq!(res.nodes, 568_299);
     if cfg!(not(debug_assertions)) {
-        let res = perft(pos, 4, Bulk);
+        let res = perft(pos, 4, Bulk, SingleThreaded);
         assert_eq!(res.nodes, 34_807_627);
     }
 }
@@ -72,7 +73,7 @@ fn run_tests(test_positions: &[(&str, &[u64])]) {
     for (fen, expected) in test_positions {
         let pos = Position::from_fen(fen).unwrap();
         for depth in 0..expected.len() {
-            let res = perft(pos, depth, Bulk);
+            let res = perft(pos, depth, Bulk, SingleThreaded);
             assert_eq!(res.nodes, expected[depth], "depth {depth}: {fen}");
         }
     }
@@ -102,7 +103,7 @@ fn castling_perft_test() {
         53117779,
     ];
     for (depth, &perft_num) in expected.iter().enumerate() {
-        assert_eq!(perft(pos, depth + 1, Bulk).nodes, perft_num);
+        assert_eq!(perft(pos, depth + 1, Bulk, SingleThreaded).nodes, perft_num);
     }
 }
 
@@ -110,9 +111,9 @@ fn castling_perft_test() {
 fn no_choice_test() {
     let fen = "5b1k/4p1p1/4P1P1/8/8/1p1p4/1P1P4/K1B5 w - - 0 1";
     let pos = Position::from_fen(fen).unwrap();
-    let res = perft(pos, 500, Bulk);
+    let res = perft(pos, 500, Bulk, SingleThreaded);
     assert_eq!(res.nodes, 1);
-    let res = perft(pos, 500, Bulk);
+    let res = perft(pos, 500, Bulk, SingleThreaded);
     assert_eq!(res.nodes, 1);
 }
 
@@ -314,7 +315,7 @@ fn perft_test(fens: &'static [&'static str]) {
             .enumerate()
             .filter(|&(_, x)| *x != INVALID)
         {
-            let res = perft(pos, depth, Bulk);
+            let res = perft(pos, depth, Bulk, SingleThreaded);
             assert_eq!(res.depth, depth);
             assert_eq!(res.nodes, *expected_count, "{depth} {pos}");
             println!(
