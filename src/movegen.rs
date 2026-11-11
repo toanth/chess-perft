@@ -457,24 +457,15 @@ impl Position {
                     let mut child = *self;
                     child.make_move(Move::new(src, dest, piece, flag));
                     let (new_checkers, new_pinned) = child.calc_checkers_and_pinned_to(king, !us);
+                    // attacks of pinned pieces must be handled here entirely, because later code
+                    // is unable to see the new pins, so a move that (un)blocks a slider/pawn move, but also
+                    // (un)pins that slider/pawn, would otherwise not be handled correctly
                     if new_checkers != Bitboard(0) || new_pinned != null.pinned {
                         // TODO: Better implementation
                         res -= null.num_moves;
                         res += child.num_moves();
                         ignore_move[5.min(flag as usize)] |= dest.bb();
-                        return;
                     }
-                    // for piece in pinned & !new_pinned {
-                    //     let attacks = child.attacks_of_piece_at(piece);
-                    //     res += (attacks & !RAYS_INFINITE[king][piece]).count_ones();
-                    // }
-                    // for piece in new_pinned & !pinned {
-                    //     let attacks = child.attacks_of_piece_at(piece);
-                    //     res -= (attacks & !RAYS_INFINITE[king][piece]).count_ones();
-                    // }
-                    // attacks of pinned pieces must be handled here entirely, because later code
-                    // is unable to see the new pins, so a move that (un)blocks a slider/pawn move, but also
-                    // pins that slider/pawn, would otherwise not be handled correctly
                 };
                 let double_pawn_push = if piece == Pawn {
                     src.bb().pawn_push(us).pawn_push(us)
@@ -579,23 +570,34 @@ impl Position {
                 res -=
                     (null.pawn_capt_east & their_promo).has(src) as usize * 3 * moves.count_ones();
 
-                let affects_sliders = if null.relevant_slider_attacks.has(src) {
-                    moves
-                } else {
+                let affects_sliders = if !null.relevant_slider_attacks.has(src) {
                     moves & null.relevant_slider_attacks
+                } else {
+                    let blockers = blockers ^ src.bb();
+                    let (new_fwd, new_bwd) = self.all_slider_moves(king, us, blockers, null.pinned);
+                    let (relevant_fwd, relevant_bwd) = Self::relevant_slider_mask();
+                    let gained_attacks =
+                        (new_fwd & !null.fwd_sliders) | (new_bwd & !null.bwd_sliders);
+                    let not_them = u64x4::splat(!self.col_bb(!us).0);
+                    let num_gained = (gained_attacks & not_them).reduce_or().count_ones() as usize;
+                    let new_relevant =
+                        Bitboard(((new_fwd & relevant_fwd) | (new_bwd & relevant_bwd)).reduce_or())
+                            | our_promo;
+                    debug_assert_eq!(null.relevant_slider_attacks & !new_relevant, Bitboard(0));
+                    res += (moves & !new_relevant).count_ones() * num_gained;
+                    moves & new_relevant
                 };
                 // TODO: Moves where the src but not dest square is on a ray can be bulk counted
                 let handle_sliders = |dest: Square| {
                     let blockers = blockers ^ src.bb() ^ dest.bb();
                     let (new_fwd, new_bwd) = self.all_slider_moves(king, us, blockers, null.pinned);
-                    // TODO: This `& splat(!...)` can be done in `null_move_info`
                     let not_them = u64x4::splat(!self.col_bb(!us).0);
-                    let lost_attacks = (null.fwd_sliders & !new_fwd & not_them)
-                        | (null.bwd_sliders & !new_bwd & not_them);
-                    let gained_attacks = (new_fwd & !null.fwd_sliders & not_them)
-                        | (new_bwd & !null.bwd_sliders & not_them);
-                    let lost = lost_attacks.count_ones().reduce_sum() as isize;
-                    let gained = gained_attacks.count_ones().reduce_sum() as isize;
+                    let lost_attacks =
+                        (null.fwd_sliders & !new_fwd) | (null.bwd_sliders & !new_bwd);
+                    let gained_attacks =
+                        (new_fwd & !null.fwd_sliders) | (new_bwd & !null.bwd_sliders);
+                    let lost = (lost_attacks & not_them).count_ones().reduce_sum() as isize;
+                    let gained = (gained_attacks & not_them).count_ones().reduce_sum() as isize;
                     gained - lost
                 };
                 for dest in affects_sliders & !our_promo {
@@ -639,6 +641,23 @@ impl Position {
             }
         }
         res
+    }
+
+    fn relevant_slider_mask() -> (u64x4, u64x4) {
+        let relevant_fwd = u64x4::from_array([
+            !(Bitboard::H_FILE | Bitboard::RANK_8).0,
+            !(Bitboard::A_FILE | Bitboard::RANK_8).0,
+            !Bitboard::RANK_8.0,
+            !Bitboard::H_FILE.0,
+        ]);
+
+        let relevant_bwd = u64x4::from_array([
+            !(Bitboard::A_FILE | Bitboard::RANK_1).0,
+            !(Bitboard::H_FILE | Bitboard::RANK_1).0,
+            !Bitboard::RANK_1.0,
+            !Bitboard::A_FILE.0,
+        ]);
+        (relevant_fwd, relevant_bwd)
     }
 
     fn null_move_info(mut self) -> NullMoveInfo {
@@ -763,20 +782,7 @@ impl Position {
         let pawn_push_block_double = double_pushable;
         // num_moves += push.count_ones();
         let (fwd_sliders, bwd_sliders) = self.all_slider_moves(king, us, blockers, pinned);
-        let relevant_fwd = u64x4::from_array([
-            !(Bitboard::H_FILE | Bitboard::RANK_8).0,
-            !(Bitboard::A_FILE | Bitboard::RANK_8).0,
-            !Bitboard::RANK_8.0,
-            !Bitboard::H_FILE.0,
-        ]);
-
-        let relevant_bwd = u64x4::from_array([
-            !(Bitboard::A_FILE | Bitboard::RANK_1).0,
-            !(Bitboard::H_FILE | Bitboard::RANK_1).0,
-            !Bitboard::RANK_1.0,
-            !Bitboard::A_FILE.0,
-        ]);
-
+        let (relevant_fwd, relevant_bwd) = Self::relevant_slider_mask();
         let relevant_slider_attacks = (fwd_sliders & relevant_fwd) | (bwd_sliders & relevant_bwd);
         let relevant_slider_attacks = Bitboard(relevant_slider_attacks.reduce_or());
 
