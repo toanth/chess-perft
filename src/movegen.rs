@@ -365,8 +365,8 @@ impl Position {
         blockers: Bitboard,
         pinned: Bitboard,
     ) -> (u64x4, u64x4) {
-        let bishop_sliders = (self.piece_bb(Bishop) | self.piece_bb(Queen)) & self.col_bb(!us);
-        let rook_sliders = (self.piece_bb(Rook) | self.piece_bb(Queen)) & self.col_bb(!us);
+        let bishop_sliders = (self.piece_bb(Bishop) | self.piece_bb(Queen)) & self.col_bb(us);
+        let rook_sliders = (self.piece_bb(Rook) | self.piece_bb(Queen)) & self.col_bb(us);
         let diag = bishop_sliders & (!pinned | DIAGONALS[king]);
         let anti_diag = bishop_sliders & (!pinned | ANTI_DIAGONALS[king]);
         let vertical = rook_sliders & (!pinned | Bitboard::file(king.file()));
@@ -574,7 +574,8 @@ impl Position {
                     moves & null.relevant_slider_attacks
                 } else {
                     let blockers = blockers ^ src.bb();
-                    let (new_fwd, new_bwd) = self.all_slider_moves(king, us, blockers, null.pinned);
+                    let (new_fwd, new_bwd) =
+                        self.all_slider_moves(king, !us, blockers, null.pinned);
                     let (relevant_fwd, relevant_bwd) = Self::relevant_slider_mask();
                     let gained_attacks =
                         (new_fwd & !null.fwd_sliders) | (new_bwd & !null.bwd_sliders);
@@ -590,7 +591,8 @@ impl Position {
                 // TODO: Moves where the src but not dest square is on a ray can be bulk counted
                 let handle_sliders = |dest: Square| {
                     let blockers = blockers ^ src.bb() ^ dest.bb();
-                    let (new_fwd, new_bwd) = self.all_slider_moves(king, us, blockers, null.pinned);
+                    let (new_fwd, new_bwd) =
+                        self.all_slider_moves(king, !us, blockers, null.pinned);
                     let not_them = u64x4::splat(!self.col_bb(!us).0);
                     let lost_attacks =
                         (null.fwd_sliders & !new_fwd) | (null.bwd_sliders & !new_bwd);
@@ -661,6 +663,7 @@ impl Position {
     }
 
     fn null_move_info(mut self) -> NullMoveInfo {
+        let mut num_moves = 0;
         let us = self.stm;
         // TODO: Can probably get rid of this (as well as the copy) when getting rid of num_moves()
         self.ep = None;
@@ -706,6 +709,9 @@ impl Position {
             let blockers = blockers ^ king.bb() ^ rook.bb();
             if !(rook_move | king_move).intersects(blockers) {
                 kingzone |= king_move;
+                if !king_move.intersects(our_threats) && !pinned.has(rook) {
+                    num_moves += 1;
+                }
             }
             common |= rook_move;
         }
@@ -723,7 +729,6 @@ impl Position {
         let both_bishop = Bitboard(diag & anti_diag);
         let both_rook = Bitboard(vert & horiz);
         let slider_attacks = bishop_attack | rook_attack;
-        // TODO: currently implemented with a loop over knights, which should be much slower than a setwise impl here
         let knight_attacks = all_knight_attacks(kingzone);
         let kingzone_pawn_attacks = pawn_attacks(kingzone, !us) | kingzone.pawn_push(!us);
         let promo = (slider_attacks | knight_attacks)
@@ -772,23 +777,30 @@ impl Position {
         };
         let pawn_capt_east = (pawns & (!pinned | diags[0])).pawn_push(!us).east();
         let pawn_capt_west = (pawns & (!pinned | diags[1])).pawn_push(!us).west();
-        // num_moves += (pawn_capt_east & self.col_bb(us)).count_ones()
-        //     + (pawn_capt_west & self.col_bb(us)).count_ones();
         let push = (pawns & (!pinned | Bitboard::file(king.file()))).pawn_push(!us);
         let double_push_rank = if !us == White { Rank::R3 } else { Rank::R6 };
-        let double_pushable = push & Bitboard::rank(double_push_rank);
-        let double_push = (double_pushable & !blockers).pawn_push(!us);
+        let pawn_push_block_double = push & Bitboard::rank(double_push_rank);
+        let double_push = (pawn_push_block_double & !blockers).pawn_push(!us);
         let pawn_push_block = push | double_push;
-        let pawn_push_block_double = double_pushable;
-        // num_moves += push.count_ones();
-        let (fwd_sliders, bwd_sliders) = self.all_slider_moves(king, us, blockers, pinned);
+        let (mut fwd_sliders, mut bwd_sliders) = self.all_slider_moves(king, !us, blockers, pinned);
+        fwd_sliders &= u64x4::splat(!self.col_bb(!us).0);
+        bwd_sliders &= u64x4::splat(!self.col_bb(!us).0);
         let (relevant_fwd, relevant_bwd) = Self::relevant_slider_mask();
         let relevant_slider_attacks = (fwd_sliders & relevant_fwd) | (bwd_sliders & relevant_bwd);
         let relevant_slider_attacks = Bitboard(relevant_slider_attacks.reduce_or());
-
-        // TODO: Don't recompute here; we already have num_moves and relevant slider attacks
-        let num_moves = self.num_moves_impl(!us, checkers, pinned, our_threats);
         let threats = self.all_attacks_of(!us);
+        num_moves += (fwd_sliders.count_ones() + bwd_sliders.count_ones()).reduce_sum() as usize;
+        num_moves += (pawn_push_block & !blockers).count_ones();
+        // no need to handle ep because of the null move
+        num_moves += (pawn_capt_east & self.col_bb(us)).count_ones();
+        num_moves += (pawn_capt_west & self.col_bb(us)).count_ones();
+        num_moves += (pawn_push_block & !blockers & Bitboard::BACKRANKS).count_ones() * 3;
+        num_moves += (pawn_capt_east & self.col_bb(us) & Bitboard::BACKRANKS).count_ones() * 3;
+        num_moves += (pawn_capt_west & self.col_bb(us) & Bitboard::BACKRANKS).count_ones() * 3;
+        num_moves += (KINGS[king] & !our_threats & !self.col_bb(!us)).count_ones();
+        for knight in self.col_piece_bb(Knight, !us) & !pinned {
+            num_moves += (KNIGHTS[knight] & !self.col_bb(!us)).count_ones();
+        }
 
         NullMoveInfo {
             num_moves,
