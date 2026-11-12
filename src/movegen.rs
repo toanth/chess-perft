@@ -588,7 +588,7 @@ impl Position {
                     res += (moves & !new_relevant).count_ones() * num_gained;
                     moves & new_relevant
                 };
-                // TODO: Moves where the src but not dest square is on a ray can be bulk counted
+
                 let handle_sliders = |dest: Square| {
                     let blockers = blockers ^ src.bb() ^ dest.bb();
                     let (new_fwd, new_bwd) =
@@ -662,11 +662,9 @@ impl Position {
         (relevant_fwd, relevant_bwd)
     }
 
-    fn null_move_info(mut self) -> NullMoveInfo {
+    fn null_move_info(&self) -> NullMoveInfo {
         let mut num_moves = 0;
         let us = self.stm;
-        // TODO: Can probably get rid of this (as well as the copy) when getting rid of num_moves()
-        self.ep = None;
         let king = self.king_sq(!us);
         let blockers = self.occupied_bb();
         let (checkers, pinned) = self.calc_checkers_and_pinned_to(king, !us);
@@ -816,7 +814,6 @@ impl Position {
             checkers,
             pinned,
             can_castle,
-            // TODO: Also use tighter approximation
             can_check_pin,
             can_attack_kingzone,
             kingzone,

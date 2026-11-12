@@ -1,7 +1,7 @@
 use crate::moves::Move;
 use crate::perft::BulkCounting::Bulk;
 use crate::perft::Parallelize::{Parallel, SingleThreaded};
-use crate::perft::{Parallelize, perft};
+use crate::perft::perft;
 use crate::pos::Position;
 use crate::test_positions::{
     CHESS_960_FENS, CUSTOM_FENS, ExpectedPerftRes, INVALID, STANDARD_FENS,

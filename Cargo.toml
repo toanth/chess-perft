@@ -4,8 +4,11 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+# mainly for bitboards
 derive_more = { version = "2.1.1", features = ["add", "add_assign", "mul", "mul_assign", "not"] }
-arrayvec = "0.7.8" # TODO: Remove once we no longer need a move list
+# needed for the move list, which is needed for parallel perft
+arrayvec = "0.7.8" #
+# needed for parallel perft, and in tests
 rayon = "1.12.0"
 
 [profile.release]
