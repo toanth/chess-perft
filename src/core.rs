@@ -38,15 +38,7 @@ impl PieceType {
     }
 
     pub fn iter() -> impl Iterator<Item = PieceType> {
-        [
-            Self::Pawn,
-            Self::Knight,
-            Self::Bishop,
-            Self::Rook,
-            Self::Queen,
-            Self::King,
-        ]
-        .into_iter()
+        (0..NUM_PIECES).map(|i| unsafe { mem::transmute(i as u8) })
     }
 }
 
@@ -84,7 +76,7 @@ pub enum Color {
 
 impl Color {
     pub fn iter() -> impl Iterator<Item = Self> {
-        [Self::White, Self::Black].into_iter()
+        (0u8..2u8).map(|i| unsafe { mem::transmute(i) })
     }
 }
 

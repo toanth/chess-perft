@@ -7,7 +7,6 @@ use crate::attacks::{
 use crate::core::Color::{Black, White};
 use crate::core::PieceType::*;
 use crate::core::{Bitboard, Color, NUM_PIECES, PieceType, Rank, Square};
-use crate::moves::MoveFlags::{PromoBishop, PromoKnight, PromoQueen, PromoRook};
 use crate::moves::{Move, MoveFlags, MoveList};
 use crate::pos::Position;
 use std::simd::prelude::SimdUint;
@@ -18,7 +17,7 @@ pub trait MoveGenCallback {
     fn gen_single(&mut self, src: Square, dest: Square, piece: PieceType, flag: MoveFlags);
     unsafe fn gen_pawns(&mut self, dests: Bitboard, offset: i8, flag: MoveFlags);
     unsafe fn gen_promos(&mut self, dests: Bitboard, offset: i8) {
-        for flag in [PromoKnight, PromoBishop, PromoRook, PromoQueen] {
+        for flag in MoveFlags::promos() {
             unsafe {
                 self.gen_pawns(dests, offset, flag);
             }

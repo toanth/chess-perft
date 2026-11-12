@@ -21,13 +21,8 @@ pub enum MoveFlags {
 
 impl MoveFlags {
     pub fn promos() -> impl Iterator<Item = Self> {
-        [
-            Self::PromoKnight,
-            Self::PromoBishop,
-            Self::PromoRook,
-            Self::PromoQueen,
-        ]
-        .into_iter()
+        ((Self::PromoKnight as u8)..(Self::PromoQueen as u8 + 1))
+            .map(|i| unsafe { mem::transmute(i) })
     }
 }
 
