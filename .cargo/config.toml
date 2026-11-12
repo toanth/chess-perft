@@ -1,2 +1,7 @@
 [build]
-rustflags = ["-Ctarget-cpu=native"]
+rustflags = "-C target-cpu=native"
+
+# Some tools ignore [build], but they don't ignore this
+[target.'cfg(all())']
+rustflags = "-Ctarget-cpu=native"
+

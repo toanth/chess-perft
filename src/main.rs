@@ -125,8 +125,19 @@ fn run(pos: &mut Position, lines: impl Iterator<Item = String>) -> Option<()> {
 
 fn main() {
     attacks::force_init();
-    if !cfg!(all(feature = "pext-lookup", target_feature = "bmi2")) {
-        println!("PEXT is disabled, using generic fallback");
+    let debug = if cfg!(debug_assertions) { "on" } else { "off" };
+    if cfg!(all(target_arch = "x86_64", not(target_feature = "avx2"))) {
+        println!("Generic target; compile with '-C target-cpu=native' for better performance")
+    }
+    println!(
+        "Compiled for {} on {}, debug assertions are {debug}",
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+    );
+    if !cfg!(feature = "pext-lookup") {
+        println!("The PEXT feature is disabled, using generic fallback");
+    } else if !cfg!(target_feature = "bmi2") {
+        println!("PEXT is unavailable, using generic fallback");
     }
     let mut pos = Position::new();
     let Some(()) = run(&mut pos, args().skip(1)) else {
