@@ -5,7 +5,7 @@
 #![feature(alloc_slice_into_array)]
 #![feature(portable_simd)]
 #![feature(adt_const_params)]
-
+#![feature(stdarch_const_x86)]
 use crate::core::Res;
 use crate::moves::Move;
 use crate::perft::BulkCounting::{Bulk, NoBulk};
@@ -123,8 +123,7 @@ fn run(pos: &mut Position, lines: impl Iterator<Item = String>) -> Option<()> {
     Some(())
 }
 
-fn main() {
-    attacks::force_init();
+fn print_info() {
     let debug = if cfg!(debug_assertions) { "on" } else { "off" };
     if cfg!(all(target_arch = "x86_64", not(target_feature = "avx2"))) {
         println!("Generic target; compile with '-C target-cpu=native' for better performance")
@@ -134,17 +133,16 @@ fn main() {
         std::env::consts::OS,
         std::env::consts::ARCH,
     );
-    if !cfg!(feature = "pext-lookup") {
-        println!("The PEXT feature is disabled, using generic fallback");
-    } else if !cfg!(target_feature = "bmi2") {
-        println!("PEXT is unavailable, using generic fallback");
-    }
-    let mut pos = Position::new();
-    let Some(()) = run(&mut pos, args().skip(1)) else {
-        return;
+    let fallback = if cfg!(target_feature = "avx2") {
+        "avx2"
+    } else {
+        "generic"
     };
-    println!("Enter a depth and FEN, or 'x' to quit");
-    _ = run(&mut pos, io::stdin().lines().map(|l| l.unwrap()));
+    if !cfg!(feature = "pext-lookup") {
+        println!("The PEXT feature is disabled, using {fallback} fallback");
+    } else if !cfg!(target_feature = "bmi2") {
+        println!("PEXT is unavailable, using {fallback} fallback");
+    }
 }
 
 fn benchmark(bulk: BulkCounting) {
@@ -202,4 +200,15 @@ fn benchmark(bulk: BulkCounting) {
     println!(
         "Mnps: avg {avg:.1}, median {median:.1}, 5th/95th percentile [{a:.1}, {b:.1}], span[{l:.1}, {h:.1}]"
     );
+}
+
+fn main() {
+    attacks::force_init();
+    print_info();
+    let mut pos = Position::new();
+    let Some(()) = run(&mut pos, args().skip(1)) else {
+        return;
+    };
+    println!("Enter a depth and FEN, or 'x' to quit");
+    _ = run(&mut pos, io::stdin().lines().map(|l| l.unwrap()));
 }

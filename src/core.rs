@@ -303,11 +303,11 @@ impl Square {
         (0..64).map(|i| Square::new(i))
     }
 
-    pub fn bb(self) -> Bitboard {
+    pub const fn bb(self) -> Bitboard {
         Bitboard::single(self)
     }
 
-    pub fn flip(self) -> Square {
+    pub const fn flip(self) -> Square {
         unsafe { mem::transmute(self as u8 ^ 0b111_000) }
     }
 
@@ -393,7 +393,7 @@ impl Bitboard {
         Self(self.0 >> 8)
     }
 
-    pub fn pawn_push(self, color: Color) -> Self {
+    pub const fn pawn_push(self, color: Color) -> Self {
         match color {
             Color::White => self.north(),
             Color::Black => self.south(),
@@ -405,11 +405,11 @@ impl Bitboard {
         horizontal | horizontal.south() | horizontal.north()
     }
 
-    pub fn count_ones(self) -> usize {
+    pub const fn count_ones(self) -> usize {
         self.0.count_ones() as usize
     }
 
-    pub fn swap_bytes(self) -> Self {
+    pub const fn swap_bytes(self) -> Self {
         Self(self.0.swap_bytes())
     }
 
@@ -417,7 +417,7 @@ impl Bitboard {
         self.0 & other.0 != 0
     }
 
-    pub fn has(self, sq: Square) -> bool {
+    pub const fn has(self, sq: Square) -> bool {
         self.0 >> (sq as usize) & 1 != 0
     }
 
@@ -427,7 +427,7 @@ impl Bitboard {
         shift as u8
     }
 
-    pub fn sq(self) -> Square {
+    pub const fn sq(self) -> Square {
         debug_assert!(self.count_ones() == 1);
         unsafe { mem::transmute(self.0.trailing_zeros() as u8) }
     }

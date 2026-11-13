@@ -180,6 +180,7 @@ pub fn force_init() {
     }
 }
 
+#[allow(unused)]
 pub fn rook_attacks_hq(square: Square, blockers: Bitboard) -> Bitboard {
     hq(
         square,
@@ -188,16 +189,23 @@ pub fn rook_attacks_hq(square: Square, blockers: Bitboard) -> Bitboard {
     ) | horizontal_attacks(square, blockers)
 }
 
+#[allow(unused)]
 pub fn bishop_attacks_hq(square: Square, blockers: Bitboard) -> Bitboard {
     hq(square, blockers, DIAGONALS[square]) | hq(square, blockers, ANTI_DIAGONALS[square])
 }
 
-#[cfg(not(all(feature = "pext-lookup", target_feature = "bmi2")))]
+#[cfg(not(any(
+    all(feature = "pext-lookup", target_feature = "bmi2"),
+    target_feature = "avx2"
+)))]
 pub fn rook_attacks(square: Square, blockers: Bitboard) -> Bitboard {
     rook_attacks_hq(square, blockers)
 }
 
-#[cfg(not(all(feature = "pext-lookup", target_feature = "bmi2")))]
+#[cfg(not(any(
+    all(feature = "pext-lookup", target_feature = "bmi2"),
+    target_feature = "avx2"
+)))]
 pub fn bishop_attacks(square: Square, blockers: Bitboard) -> Bitboard {
     bishop_attacks_hq(square, blockers)
 }
@@ -218,10 +226,41 @@ pub fn bishop_attacks(square: Square, blockers: Bitboard) -> Bitboard {
     res
 }
 
+#[cfg(any(
+    all(feature = "pext-lookup", target_feature = "bmi2"),
+    not(target_feature = "avx2")
+))]
 pub fn queen_attacks(square: Square, blockers: Bitboard) -> Bitboard {
     rook_attacks(square, blockers) | bishop_attacks(square, blockers)
 }
 
+// only exists on targets with avx2 when building without pext, such as on Zen 1 and 2
+#[cfg(not(any(
+    all(feature = "pext-lookup", target_feature = "bmi2"),
+    not(target_feature = "avx2")
+)))]
+pub fn queen_attacks(square: Square, blockers: Bitboard) -> Bitboard {
+    let (bishop, rook) = unsafe { dual_hq::both_slider_attacks(square, blockers) };
+    bishop | rook
+}
+
+#[cfg(all(
+    not(all(feature = "pext-lookup", target_feature = "bmi2")),
+    target_feature = "avx2"
+))]
+pub fn bishop_attacks(square: Square, blockers: Bitboard) -> Bitboard {
+    unsafe { dual_hq::both_slider_attacks(square, blockers).0 }
+}
+
+#[cfg(all(
+    not(all(feature = "pext-lookup", target_feature = "bmi2")),
+    target_feature = "avx2"
+))]
+pub fn rook_attacks(square: Square, blockers: Bitboard) -> Bitboard {
+    unsafe { dual_hq::both_slider_attacks(square, blockers).1 }
+}
+
+#[allow(unused)]
 fn hq(sq: Square, blockers: Bitboard, ray: Bitboard) -> Bitboard {
     let blockers = blockers & ray;
     let forward = blockers.0.wrapping_sub(Bitboard::single(sq).0);
@@ -235,8 +274,8 @@ fn hq(sq: Square, blockers: Bitboard, ray: Bitboard) -> Bitboard {
 pub fn horizontal_attacks(square: Square, blockers: Bitboard) -> Bitboard {
     let idx = square as usize;
     let rank_shift = idx & 0b111_000;
-    let shifted = (blockers.0 >> rank_shift) & 0b0111_1110;
-    let res = RANK_LOOKUP[(4 * shifted) as usize + (idx & 0b000_111)] as u64;
+    let blocker_idx = (blockers.0 >> (rank_shift + 1)) & (0b0111_1110 >> 1);
+    let res = RANK_LOOKUP[blocker_idx as usize + (idx & 0b000_111) * 64] as u64;
     Bitboard(res << rank_shift)
 }
 
@@ -251,13 +290,68 @@ static RANK_LOOKUP: [u8; 8 * (1 << (8 - 2))] = {
             let attacks = blockers.wrapping_sub(sq_bb);
             let rev = blockers.reverse_bits().wrapping_sub(sq_bb.reverse_bits());
             let attacks = rev.reverse_bits() ^ attacks;
-            res[i as usize * 8 + sq as usize] = attacks;
+            res[i as usize + sq as usize * 64] = attacks;
             sq += 1;
         }
         i += 1;
     }
     res
 };
+
+// dual hq (bishop + rook in parallel), adapted from stockfish: <https://github.com/anematode/Stockfish/blob/master/src/attacks.cpp>
+#[cfg(target_feature = "avx2")]
+mod dual_hq {
+    use super::*;
+    use std::arch::x86_64::{
+        __m256i, _mm_cvtsi128_si64x, _mm_extract_epi64, _mm_or_si128, _mm256_and_si256,
+        _mm256_castsi256_si128, _mm256_extractf128_si256, _mm256_set_epi8, _mm256_set1_epi64x,
+        _mm256_setr_epi64x, _mm256_shuffle_epi8, _mm256_sub_epi64, _mm256_xor_si256,
+    };
+
+    static HQ_DATA: [__m256i; NUM_SQUARES] = {
+        let mut res = [unsafe { _mm256_set1_epi64x(0) }; NUM_SQUARES];
+        let mut sq = 0;
+        while sq < NUM_SQUARES {
+            let file_mask = ((Bitboard::A_FILE.0 << (sq % 8)) ^ (1 << sq)) as i64;
+            let diag_mask = DIAGONALS[sq].0 as i64;
+            let anti_diag_mask = ANTI_DIAGONALS[sq].0 as i64;
+            res[sq] = unsafe { _mm256_setr_epi64x(file_mask, diag_mask, 0, anti_diag_mask) };
+            sq = sq + 1;
+        }
+        res
+    };
+
+    #[target_feature(enable = "avx2")]
+    pub(super) fn both_slider_attacks(sq: Square, blockers_bb: Bitboard) -> (Bitboard, Bitboard) {
+        #[target_feature(enable = "avx2")]
+        fn bswap(v: __m256i) -> __m256i {
+            _mm256_shuffle_epi8(
+                v,
+                _mm256_set_epi8(
+                    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7,
+                    8, 9, 10, 11, 12, 13, 14, 15,
+                ),
+            )
+        }
+        let entry = HQ_DATA[sq];
+        let blockers = _mm256_set1_epi64x(blockers_bb.0 as i64);
+        let blockers = _mm256_and_si256(blockers, entry);
+        let src_sq = _mm256_set1_epi64x(sq.bb().0 as i64);
+        let rev_sq = bswap(src_sq);
+        let forward = _mm256_sub_epi64(blockers, src_sq);
+        let backward = bswap(_mm256_sub_epi64(bswap(blockers), rev_sq));
+        let res = _mm256_and_si256(_mm256_xor_si256(forward, backward), entry);
+        let rook_bishop = _mm_or_si128(
+            _mm256_castsi256_si128(res),
+            _mm256_extractf128_si256::<1>(res),
+        );
+
+        let rank_attacks = horizontal_attacks(sq, blockers_bb);
+        let bishop = Bitboard(_mm_extract_epi64::<1>(rook_bishop) as u64);
+        let rook = Bitboard(_mm_cvtsi128_si64x(rook_bishop) as u64) | rank_attacks;
+        (bishop, rook)
+    }
+}
 
 const fn steps(n: usize) -> Bitboard {
     let mut res = Bitboard(0);
@@ -281,6 +375,7 @@ const fn remove_ones_below(bb: u64, idx: usize) -> u64 {
     bb & (u64::MAX << idx)
 }
 
+// `DIAGONALS[sq]` doesn't include the square `sq` itself
 pub const DIAGONALS: [Bitboard; NUM_SQUARES] = {
     let mut res = [Bitboard(0); NUM_SQUARES];
     let steps = steps(9);
@@ -301,6 +396,7 @@ pub const DIAGONALS: [Bitboard; NUM_SQUARES] = {
     res
 };
 
+// like `DIAGONALS`, doesn't include the square itself
 pub const ANTI_DIAGONALS: [Bitboard; NUM_SQUARES] = {
     let mut res: [Bitboard; NUM_SQUARES] = [Bitboard(0); 64];
     let steps = steps(7);
