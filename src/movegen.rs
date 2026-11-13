@@ -335,6 +335,7 @@ impl Position {
         res
     }
 
+    // The resulting pinned bitboard can have bits set for the opponent's pieces, but they don't matter
     pub fn calc_checkers_and_pinned_to(&self, king: Square, us: Color) -> (Bitboard, Bitboard) {
         let blockers = self.occupied_bb();
         let mut checkers = ((PAWN_CAPTS[us][king] & self.piece_bb(Pawn))
@@ -357,6 +358,23 @@ impl Position {
         (checkers, pinned)
     }
 
+    // The result can have bits set for the opponent's pieces, but they don't matter
+    fn calc_pinned(&self, king: Square, us: Color) -> Bitboard {
+        let mut res = Bitboard(0);
+        let blockers = self.occupied_bb();
+        let rook_sliders = self.piece_bb(Rook) | self.piece_bb(Queen);
+        let bishop_sliders = self.piece_bb(Bishop) | self.piece_bb(Queen);
+        let sliders = (bishop_sliders & BISHOPS[king]) | (rook_sliders & ROOKS[king]);
+        let sliders = sliders & self.col_bb(!us);
+        for slider in sliders {
+            let ray = RAYS_EXCLUSIVE[king][slider];
+            if (ray & blockers).count_ones() == 1 {
+                res |= ray & blockers
+            }
+        }
+        res
+    }
+
     fn all_slider_moves(
         &self,
         king: Square,
@@ -377,11 +395,9 @@ impl Position {
     pub fn num_grandchildren(&self) -> usize {
         let mut res = 0;
         let us = self.stm;
-        let null = self.null_move_info();
-
         let king = self.king_sq(!us);
         let our_king = self.king_sq(us);
-        let blockers = self.occupied_bb();
+
         let (checking_us, our_pinned) = self.calc_checkers_and_pinned_to(our_king, us);
         if checking_us != Bitboard(0) {
             // TODO: Better implementation
@@ -390,10 +406,20 @@ impl Position {
                 child.make_move(m);
                 res += child.num_moves();
             };
-            self.legal_moves_impl(MoveCallback { f });
+            let their_threats = self.all_attacks_of(!us);
+            self.legal_moves_for(
+                us,
+                MoveCallback { f },
+                checking_us,
+                our_pinned,
+                their_threats,
+            );
             return res;
         }
-        debug_assert_eq!(null.checkers, Bitboard(0));
+
+        let null = self.null_move_info();
+
+        let blockers = self.occupied_bb();
         // TODO: Can do pawns separately, setwise
         for piece in PieceType::iter() {
             let src_bb = self.col_piece_bb(piece, us);
@@ -505,8 +531,9 @@ impl Position {
                             let blockers = child.occupied_bb() ^ king.bb() ^ rook.bb();
                             !(blockers | new_attacks).intersects(castling_zone)
                                 && !blockers.intersects(rook_move)
-                                && !(new_attacks.has(rook) // TODO: Test only for rook sliders on same rank?
-                                    && child.calc_checkers_and_pinned_to(king, !us).1.has(rook))
+                                && !(new_attacks.has(rook)
+                                    && Bitboard::BACKRANK[!us].has(dest)
+                                    && child.calc_pinned(king, !us).has(rook))
                         };
                         let can_castle = can_castle();
                         res -= null.can_castle[side] as isize;
@@ -666,7 +693,7 @@ impl Position {
         let us = self.stm;
         let king = self.king_sq(!us);
         let blockers = self.occupied_bb();
-        let (checkers, pinned) = self.calc_checkers_and_pinned_to(king, !us);
+        let pinned = self.calc_pinned(king, !us);
         let our_bishop_sliders = (self.piece_bb(Bishop) | self.piece_bb(Queen)) & self.col_bb(us);
         let our_rook_sliders = (self.piece_bb(Rook) | self.piece_bb(Queen)) & self.col_bb(us);
         let our_sliders = u64x4::from_array([
@@ -810,7 +837,6 @@ impl Position {
             pawn_push_block,
             pawn_capt_east,
             pawn_capt_west,
-            checkers,
             pinned,
             can_castle,
             can_check_pin,
@@ -831,7 +857,6 @@ struct NullMoveInfo {
     pawn_push_block: Bitboard,
     pawn_capt_east: Bitboard,
     pawn_capt_west: Bitboard,
-    checkers: Bitboard,
     pinned: Bitboard,
     can_castle: [bool; 2],
     // includes the castling zone if castling is (or could become) legal
