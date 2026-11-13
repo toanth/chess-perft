@@ -51,10 +51,15 @@ fn handle_input(mut line: &str, pos: &mut Position) -> Res<ControlFlow<()>> {
     line = line.trim_ascii();
     if line == "x" || line == "quit" {
         return Ok(Break(()));
+    } else if line == "help" {
+        print_help();
+        return Ok(Continue(()));
     } else if line == "uci" {
         println!("id name chess-perft");
         println!("id author ToTheAnd");
         println!("uciok");
+        return Ok(Continue(()));
+    } else if line == "ucinewgame" {
         return Ok(Continue(()));
     } else if line.starts_with("position ") {
         *pos = parse_pos(line)?;
@@ -104,7 +109,10 @@ fn run(pos: &mut Position, lines: impl Iterator<Item = String>) -> Option<()> {
         if line.is_empty() {
             continue;
         }
-        if line == "--benchmark" || line == "-b" {
+        if line == "--help" || line == "-h" {
+            print_help();
+            return None;
+        } else if line == "--benchmark" || line == "-b" {
             benchmark(Bulk);
             return None;
         } else if line == "-bench-no-bulk" || line == "-bnb" {
@@ -121,6 +129,39 @@ fn run(pos: &mut Position, lines: impl Iterator<Item = String>) -> Option<()> {
         };
     }
     Some(())
+}
+
+fn print_help() {
+    println!("Usage: Enter commands with the following syntax:");
+    println!(
+        "`[go] [no_bulk] [<parallel>] [perft] [depth] <d> [[position] <fen_or_name> [moves <moves>]]`"
+    );
+    println!("`<d>` is the perft depth. Larger values take longer to finish.");
+    println!("`no_bulk` disables bulk counting, which makes the program slower.");
+    println!(
+        "`<parallel>` can be `p` or `parallel` and makes the program use all available threads."
+    );
+    println!(
+        "`<fen_or_name>` can be either `fen <FEN>`, `startpos` or `kiwipete`. <FEN> has to be a valid X-FEN or Shredder FEN."
+    );
+    println!("<moves> has to be a variation in UCI notation.");
+    println!("An attempt is made to detect invalid FENs and moves, but no guarantees are given.");
+    println!(
+        "We support positions with up to 64 pieces (as long as each side has exactly one king)."
+    );
+    println!(
+        "All other optional parts have no effect and only exist for compatibility with existing match/perft runners."
+    );
+    println!(
+        "Also supported: UCI `position`, `uci`, `ucinewgame`, `quit` commands; `show` prints the current FEN."
+    );
+    println!(
+        "\nCommand line arguments are interpreted the same way as user input, \
+    e.g. `<program> '1' 'quit'` prints the legal moves in the default position (startpos) and then exits."
+    );
+    println!(
+        "The `--benchmark`/`-b` flag runs a benchmark; `--bench-no-bulk`/`-bnb` runs the same without bulk counting."
+    );
 }
 
 fn print_info() {
