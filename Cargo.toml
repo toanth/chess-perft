@@ -11,6 +11,13 @@ arrayvec = "0.7.8" #
 # needed for parallel perft, and in tests
 rayon = "1.12.0"
 
+[dev-dependencies]
+criterion = "0.8"
+
+[[bench]]
+name = "benchmark"
+harness = false
+
 [profile.release]
 panic = "abort"
 lto = true
@@ -23,3 +30,11 @@ debug = 1
 # Use `pext` from bmi2 if it exists. This is a bad idea on Zen 1 and 2 (i.e. AMD Ryzen 1xxx to 4xxx).
 default = ["pext-lookup"]
 pext-lookup = []
+
+[lib]
+bench = false
+
+[[bin]]
+name = "chess-perft"
+path = "src/main.rs"
+bench = false

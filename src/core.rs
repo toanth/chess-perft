@@ -316,7 +316,7 @@ impl Square {
     }
 
     pub const fn rank(self) -> Rank {
-        unsafe { mem::transmute((self as usize >> 3) & 0b111) }
+        unsafe { mem::transmute(self as usize >> 3) }
     }
 }
 

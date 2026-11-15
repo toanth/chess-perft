@@ -299,7 +299,10 @@ static RANK_LOOKUP: [u8; 8 * (1 << (8 - 2))] = {
 };
 
 // dual hq (bishop + rook in parallel), adapted from stockfish: <https://github.com/anematode/Stockfish/blob/master/src/attacks.cpp>
-#[cfg(target_feature = "avx2")]
+#[cfg(all(
+    target_feature = "avx2",
+    not(all(feature = "pext-lookup", target_feature = "bmi2"))
+))]
 mod dual_hq {
     use super::*;
     use std::arch::x86_64::{

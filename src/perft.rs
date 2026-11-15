@@ -22,42 +22,50 @@ pub enum Parallelize {
 
 const MIN_PARALLELIZE_DEPTH: usize = 4;
 
-pub fn perft_impl<const B: BulkCounting>(
-    pos: Position,
-    depth: usize,
-    parallelize: Parallelize,
-) -> u64 {
-    if B == NoBulk && depth == 0 {
-        return 1;
-    } else if B == Bulk {
+fn perft_impl<const B: BulkCounting>(pos: Position, depth: usize, parallelize: Parallelize) -> u64 {
+    if B == Bulk {
         debug_assert!(depth >= 2);
         if depth == 2 {
             return pos.num_grandchildren() as u64;
         }
+    } else if depth == 0 {
+        return 1;
     }
-    let mut res = 0;
-    let f = |m: Move| {
-        let mut new_pos = pos;
-        new_pos.make_move(m);
-        res += perft_impl::<B>(new_pos, depth - 1, parallelize);
-    };
     if parallelize == Parallelize::Parallel && depth >= MIN_PARALLELIZE_DEPTH {
         let moves = pos.legal_moves();
-        res = moves
+        moves
             .par_iter()
             .map(|&m| {
                 let mut child = pos;
                 child.make_move(m);
                 perft_impl::<B>(child, depth - 1, parallelize)
             })
-            .sum();
+            .sum()
     } else {
+        let mut res = 0;
+        let f = |m: Move| {
+            let mut new_pos = pos;
+            new_pos.make_move(m);
+            res += perft_impl::<B>(new_pos, depth - 1, parallelize);
+        };
         pos.legal_moves_impl(MoveCallback { f });
+        res
     }
-    res
 }
 
-#[allow(dead_code)]
+pub fn do_perft(pos: Position, depth: usize, bulk: BulkCounting, parallelize: Parallelize) -> u64 {
+    if bulk == NoBulk {
+        perft_impl::<{ NoBulk }>(pos, depth, parallelize)
+    } else {
+        match depth {
+            0 => 1,
+            1 => pos.num_moves() as u64,
+            2 => pos.num_grandchildren() as u64,
+            _ => perft_impl::<{ Bulk }>(pos, depth, parallelize),
+        }
+    }
+}
+
 pub fn perft(
     pos: Position,
     depth: usize,
@@ -65,15 +73,7 @@ pub fn perft(
     parallelize: Parallelize,
 ) -> PerftRes {
     let start = Instant::now();
-    let nodes = if bulk == NoBulk {
-        perft_impl::<{ NoBulk }>(pos, depth, parallelize)
-    } else if depth == 0 {
-        1
-    } else if depth == 1 {
-        pos.num_moves() as u64
-    } else {
-        perft_impl::<{ Bulk }>(pos, depth, parallelize)
-    };
+    let nodes = do_perft(pos, depth, bulk, parallelize);
     PerftRes {
         time: start.elapsed(),
         nodes,
@@ -93,19 +93,9 @@ pub fn splitperft(
     let mut nodes = 0;
     let start = Instant::now();
     for m in pos.legal_moves() {
-        let child_nodes = if depth == 1 {
-            1
-        } else {
-            let mut child = pos;
-            child.make_move(m);
-            if bulk == NoBulk {
-                perft_impl::<{ NoBulk }>(child, depth - 1, parallelize)
-            } else if depth == 2 {
-                child.num_moves() as u64
-            } else {
-                perft_impl::<{ Bulk }>(child, depth - 1, parallelize)
-            }
-        };
+        let mut child = pos;
+        child.make_move(m);
+        let child_nodes = do_perft(child, depth - 1, bulk, parallelize);
         nodes += child_nodes;
         children.push((m, child_nodes));
     }
