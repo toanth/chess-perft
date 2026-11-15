@@ -8,9 +8,12 @@ use std::fmt::{Display, Formatter};
 use std::mem;
 
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
+#[repr(align(64))]
+#[repr(C)]
 pub struct BoardPieces {
-    pub colors: [Bitboard; NUM_PLAYERS],
     pub pieces: [Bitboard; NUM_PIECES],
+    pub colors: [Bitboard; NUM_PLAYERS],
+    pub blockers: Bitboard,
 }
 
 // can't be derived because 64 is too large
@@ -19,6 +22,7 @@ impl Default for BoardPieces {
         Self {
             colors: [Bitboard(0); NUM_PLAYERS],
             pieces: [Bitboard(0); NUM_PIECES],
+            blockers: Bitboard(0),
         }
     }
 }
@@ -28,12 +32,14 @@ impl BoardPieces {
         let bb = sq.bb();
         self.colors[color] |= bb;
         self.pieces[piece_type] |= bb;
+        self.blockers |= bb;
     }
 
     pub fn move_piece(&mut self, src: Square, dest: Square, piece: PieceType, color: Color) {
         let bb = src.bb() ^ dest.bb();
         self.colors[color] ^= bb;
         self.pieces[piece] ^= bb;
+        self.blockers ^= bb;
     }
 
     pub fn piece_on(&self, sq: Square) -> Option<ColPiece> {
@@ -54,7 +60,6 @@ impl BoardPieces {
 }
 
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
-#[repr(align(64))]
 pub struct Position {
     pub board: BoardPieces,
     pub castling: [[Option<Square>; 2]; NUM_PLAYERS],
@@ -180,6 +185,9 @@ impl Position {
         if self.board.colors[0] & self.board.colors[1] != Bitboard(0) {
             return Err("Color bitboards overlap".into());
         }
+        if self.board.colors[0] | self.board.colors[1] != self.board.blockers {
+            return Err("Blocker bitboard and color bitboards differ".into());
+        }
         let mut acc = Bitboard(0);
         for bb in self.board.pieces {
             if bb.intersects(acc) {
@@ -242,7 +250,7 @@ impl Position {
     }
 
     pub fn occupied_bb(&self) -> Bitboard {
-        self.board.colors[White] | self.board.colors[Black]
+        self.board.blockers
     }
 
     pub const CASTLE_ROOK_DESTS: [[Square; 2]; NUM_PLAYERS] =

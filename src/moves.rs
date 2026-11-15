@@ -189,6 +189,7 @@ impl Position {
                 *bb &= !dest.bb();
             }
             self.board.colors[!us] &= !dest.bb();
+            self.board.blockers &= !dest.bb();
         }
         self.board.move_piece(src, dest, piece, us);
         match piece {
@@ -207,6 +208,7 @@ impl Position {
                 } else if Some(dest) == ep {
                     let captured = unsafe { dest.add(if us == Color::White { -8 } else { 8 }) };
                     self.board.colors[!us] &= !captured.bb();
+                    self.board.blockers &= !captured.bb();
                     self.board.pieces[PieceType::Pawn] &= !captured.bb();
                 }
             }
