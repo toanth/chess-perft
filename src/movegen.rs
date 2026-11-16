@@ -532,7 +532,6 @@ impl Position {
                             !(blockers | new_attacks).intersects(castling_zone)
                                 && !blockers.intersects(rook_move)
                                 && !(new_attacks.has(rook)
-                                    && Bitboard::BACKRANK[!us].has(dest)
                                     && child.calc_pinned(king, !us).has(rook))
                         };
                         let can_castle = can_castle();

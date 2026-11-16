@@ -9,16 +9,17 @@ pub struct ExpectedPerftRes {
 }
 
 impl ExpectedPerftRes {
+    const MAX_DEPTH: usize = 10;
     pub fn new(input: &'static str) -> ExpectedPerftRes {
         let mut parts = input.split(';');
         let fen = parts.next().unwrap();
-        let mut res = vec![INVALID; 10];
+        let mut res = vec![INVALID; Self::MAX_DEPTH + 1];
         for r in parts {
             let mut words = r.split_whitespace();
             let depth = words.next().unwrap();
             let depth = depth.strip_prefix("D").unwrap();
             let depth = depth.parse::<usize>().unwrap();
-            assert!(depth <= 9);
+            assert!(depth <= Self::MAX_DEPTH);
             let node_count = words.next().unwrap();
             let node_count = node_count.parse().unwrap();
             res[depth] = node_count;
@@ -31,22 +32,26 @@ impl ExpectedPerftRes {
 pub const CUSTOM_FENS: &[&str] = &[
     // tricky to parse X-FENs
     "r1rkrqnb/1b6/2n5/ppppppp1/PPPPPP2/B1NQ4/6PP/1K1RR1NB w Kkq - 8 14 ;D1 42 ;D2 1620 ;D3 67391 ;D4 2592441 ;D5 107181922",
-    "rrkrn1r1/2P2P2/8/p3pP2/8/8/4R2p/1RR1KR1R w KCdq e6 90 99 ;D1 53 ;D2 1349 ;D3 63522 ;D4 1754940 ;D5 80364051",
-    "rr2k1r1/p1p4P/1p3P2/8/1P6/3p4/7P/2RK1R1R w Kk - 0 1 ;D1 29 ;D2 522 ;D3 14924 ;D4 277597 ;D5 8098755",
-    "8/2k5/8/8/8/8/8/RR1K1R1R w KB - 0 1 ;D1 38 ;D2 174 ;D3 7530 ;D4 35038 ;D5 1620380 ;D6 7173240",
+    "rrkrn1r1/2P2P2/8/p3pP2/8/8/4R2p/1RR1KR1R w KCdq e6 90 99 ;D1 53 ;D2 1349 ;D3 63522 ;D4 1754940 ;D5 80364051 ;D6 2364420148",
+    "rr2k1r1/p1p4P/1p3P2/8/1P6/3p4/7P/2RK1R1R w Kk - 0 1 ;D1 29 ;D2 522 ;D3 14924 ;D4 277597 ;D5 8098755 ;D6 157650485",
+    "8/2k5/8/8/8/8/8/RR1K1R1R w KB - 0 1 ;D1 38 ;D2 174 ;D3 7530 ;D4 35038 ;D5 1620380 ;D6 7173240 ;D7 342866742",
     // pins
-    "1nbqkbnr/ppp1pppp/8/r2pP2K/8/8/PPPP1PPP/RNBQ1BNR w k d6 0 2 ;D1 31;D2 927 ;D3 26832 ;D4 813632 ;D5 23977743",
-    "2k5/3q4/8/8/3B4/3K1B1r/8/8 w - - 0 1 ;D1 7 ;D2 211; D3 4246 ;D4 138376 ;D5 2611571 ;D6 85530145",
+    "1nbqkbnr/ppp1pppp/8/r2pP2K/8/8/PPPP1PPP/RNBQ1BNR w k d6 0 2 ;D1 31;D2 927 ;D3 26832 ;D4 813632 ;D5 23977743 ;D6 737658729",
+    "2k5/3q4/8/8/3B4/3K1B1r/8/8 w - - 0 1 ;D1 7 ;D2 211 ;D3 4246 ;D4 138376 ;D5 2611571 ;D6 85530145 ;D7 1577869340",
     // castling through check
-    "2r3kr/8/8/8/8/8/8/RK2R3 w Qk - 0 1; D1 21 ;D2 447 ;D3 9933 ;D4 226424 ;D5 5338161 ;D6 126787151",
+    "2r3kr/8/8/8/8/8/8/RK2R3 w Qk - 0 1 ;D1 21 ;D2 447 ;D3 9933 ;D4 226424 ;D5 5338161 ;D6 126787151",
     // castling being blocked
-    "k7/8/8/8/8/1n6/8/5RKR w KQ - 0 1; D1 22; D2 175; D3 4466; D4 36305 ;D5 953964 ;D6 8473213",
+    "k7/8/8/8/8/1n6/8/5RKR w KQ - 0 1 ;D1 22 ;D2 175 ;D3 4466 ;D4 36305 ;D5 953964 ;D6 8473213 ;D7 233244240",
+    // pinned castling rooks
+    "R1rk1r1R/3N4/P4p1P/2n5/1N6/B7/8/RK6 w Acf - 0 1 ;D1 27 ;D2 420 ;D3 10642 ;D4 163409 ;D5 4409194 ;D6 72933297 ;D7 2109852979",
+    // another castling testcase
+    "2r2kr1/PPn5/5N2/6B1/1b2P3/8/2Q4p/RK2R3 w AEcg - 0 1 ;D1 59 ;D2 1544 ;D3 87543 ;D4 2427143 ;D5 132616582 ;D6 3822415756",
     // Positions from Stockfish's bench
-    "8/2p5/8/2kPKp1p/2p4P/2P5/3P4/8 w - - 0 1; D1 7; D2 34; D3 286; D4 2021; D5 18397; D6 138040; D7 1279109",
-    "7k/3p2pp/4q3/8/4Q3/5Kp1/P6b/8 w - - 0 1; D1 28; D2 770; D3 14567; D4 364175; D5 6947406",
+    "8/2p5/8/2kPKp1p/2p4P/2P5/3P4/8 w - - 0 1 ;D1 7 ;D2 34 ;D3 286 ;D4 2021 ;D5 18397 ;D6 138040 ;D7 1279109 ;D8 9589967 ;D9 89692180 ;D10 670580299",
+    "7k/3p2pp/4q3/8/4Q3/5Kp1/P6b/8 w - - 0 1 ;D1 28 ;D2 770 ;D3 14567 ;D4 364175 ;D5 6947406 ;D6 174227680",
     // not reachable, but we support it
-    "qqqqqqqq/qQQQQQQq/qQrrrrQq/qQrNkrQq/qQbnNrQq/qQKbrrQq/qQQQQQQq/qqqqqqqq b - - 0 1; D0 1; D1 90; D2 6053; D3 455769; D4 30351197",
-    "BB1B1B1K/PPBpBpBp/PP1P1PpP/PP2b1pp/PP1p1ppp/PP4pp/PP3ppp/qq4kr b - - 99 500; D1 21; D2 46; D3 1052; D4 4478; D5 110397; D6 601429; D7 15481022; D8 121649174",
+    "qqqqqqqq/qQQQQQQq/qQrrrrQq/qQrNkrQq/qQbnNrQq/qQKbrrQq/qQQQQQQq/qqqqqqqq b - - 0 1 ;D0 1 ;D1 90 ;D2 6053 ;D3 455769 ;D4 30351197",
+    "BB1B1B1K/PPBpBpBp/PP1P1PpP/PP2b1pp/PP1p1ppp/PP4pp/PP3ppp/qq4kr b - - 99 500 ;D1 21 ;D2 46 ;D3 1052 ;D4 4478 ;D5 110397 ;D6 601429 ;D7 15481022 ;D8 121649174",
     "1k6/1p1p1p1p/pPpPpPpP/P1P1P1P1/1B1R3B/1R3RR1/1B2R3/1K1R1RB1 w - - 18 10 ;D1 49 ;D2 102 ;D3 4860 ;D4 8381 ;D5 392248 ;D6 918638 ;D7 42325535 ;D8 99708001 ;D9 4525985582",
     // maximum number of legal moves with invalid material
     "QQQQQQBk/Q5RB/Q6Q/Q6Q/Q6Q/Q6Q/Q6Q/KQQQQQQQ w - - 0 1 ;D1 271 ;D2 0 ;D3 0 ;D4 0 ;D5 0 ;D6 0 ;D7 0 ;D8 0 ;D9 0",
