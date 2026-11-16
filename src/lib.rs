@@ -1,11 +1,8 @@
-// gives a warning for being unused when pext is not enabled
-// (e.g. with `RUSTFLAGS="-C target-cpu=..."`)
-
 #![allow(unused_features)]
 #![feature(alloc_slice_into_array)]
 #![feature(portable_simd)]
 #![feature(adt_const_params)]
-#![feature(stdarch_const_x86)]
+#![cfg_attr(target_feature = "avx2", feature(stdarch_const_x86))]
 use crate::core::Res;
 use crate::moves::Move;
 use crate::perft::BulkCounting::{Bulk, NoBulk};
