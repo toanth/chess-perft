@@ -42,11 +42,34 @@ fn parse_pos(mut input: &str) -> Res<Position> {
     Ok(pos)
 }
 
+fn parse_percentage(input: &str) -> Res<u64> {
+    let input = input.trim_ascii();
+    if input.is_empty() {
+        return Ok(100);
+    }
+    input
+        .parse()
+        .map_err(|_| format!("Invalid percentage '{input}'"))
+}
+
 fn handle_input(mut line: &str, pos: &mut Position) -> Res<ControlFlow<()>> {
     line = line.trim_ascii();
-    if line == "x" || line == "quit" {
+
+    if let Some(rest) = line
+        .strip_prefix("--benchmark")
+        .or_else(|| line.strip_prefix("-b"))
+    {
+        benchmark(Bulk, parse_percentage(rest)?);
         return Ok(Break(()));
-    } else if line == "help" {
+    } else if let Some(rest) = line
+        .strip_prefix("-bench-no-bulk")
+        .or_else(|| line.strip_prefix("-bnb"))
+    {
+        benchmark(NoBulk, parse_percentage(rest)?);
+        return Ok(Break(()));
+    } else if line == "x" || line == "quit" {
+        return Ok(Break(()));
+    } else if line == "help" || line == "-h" || line == "--help" {
         print_help();
         return Ok(Continue(()));
     } else if line == "uci" {
@@ -103,16 +126,6 @@ pub fn run(pos: &mut Position, lines: impl Iterator<Item = String>) -> Option<()
     for line in lines {
         if line.is_empty() {
             continue;
-        }
-        if line == "--help" || line == "-h" {
-            print_help();
-            return None;
-        } else if line == "--benchmark" || line == "-b" {
-            benchmark(Bulk);
-            return None;
-        } else if line == "-bench-no-bulk" || line == "-bnb" {
-            benchmark(NoBulk);
-            return None;
         }
         match handle_input(&line, pos) {
             Err(err) => {
@@ -204,10 +217,10 @@ pub fn do_benchmark(
     BenchmarkRes { nps, res }
 }
 
-pub fn benchmark(bulk: BulkCounting) {
+pub fn benchmark(bulk: BulkCounting, percentage: u64) {
     let max_nodes = match bulk {
-        NoBulk => 3_000_000,
-        Bulk => 30_000_000,
+        NoBulk => 3_000_000 * percentage / 100,
+        Bulk => 30_000_000 * percentage / 100,
     };
     let expected = STANDARD_FENS
         .iter()
