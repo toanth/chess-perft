@@ -20,7 +20,7 @@ pub enum Parallelize {
     SingleThreaded,
 }
 
-const MIN_PARALLELIZE_DEPTH: usize = 4;
+const MIN_PARALLELIZE_DEPTH: usize = 5;
 
 fn perft_impl<const B: BulkCounting>(pos: Position, depth: usize, parallelize: Parallelize) -> u64 {
     if B == Bulk {
