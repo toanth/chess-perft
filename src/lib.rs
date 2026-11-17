@@ -152,7 +152,7 @@ fn print_help() {
     println!(
         "`<fen_or_name>` can be either `fen <FEN>`, `startpos` or `kiwipete`. <FEN> has to be a valid X-FEN or Shredder FEN."
     );
-    println!("<moves> has to be a variation in UCI notation.");
+    println!("<moves> has to be a variation in (chess960) UCI notation.");
     println!("An attempt is made to detect invalid FENs and moves, but no guarantees are given.");
     println!(
         "We support positions with up to 64 pieces (as long as each side has exactly one king)."

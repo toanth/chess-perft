@@ -89,7 +89,7 @@ impl Position {
             );
         }
         let mut board = BoardPieces::default();
-        let mut rank = 7;
+        let mut rank: u8 = 7;
         let mut file = 0;
         for c in board_str.chars() {
             if c == '/' {
@@ -102,7 +102,7 @@ impl Position {
                 if rank == 0 {
                     return Err("Too many rows in first FEN part".into());
                 }
-                rank -= 1;
+                rank = rank.wrapping_sub(1);
                 file = 0;
             } else if c.is_digit(9) && c != '0' {
                 file += c as u8 - '0' as u8;
@@ -120,6 +120,9 @@ impl Position {
                 }
                 file += 1;
             }
+        }
+        if file != 8 || rank != 0 {
+            return Err("Invalid board size in first FEN part".to_string());
         }
         let stm = match fen.next() {
             Some("w") => White,
@@ -197,6 +200,21 @@ impl Position {
         }
         if acc != self.occupied_bb() {
             return Err("Piece bitboards and color bitboards differ".into());
+        }
+        if let Some(ep) = self.ep {
+            let expected_rank = match self.stm {
+                White => Rank::R6,
+                Black => Rank::R3,
+            };
+            if ep.rank() != expected_rank {
+                return Err(format!("En passant square must be on rank {expected_rank}"));
+            }
+            if !self
+                .col_bb(!self.stm)
+                .intersects(ep.bb().pawn_push(!self.stm))
+            {
+                return Err(format!("Invalid ep square {ep}, missing double-push pawn"));
+            }
         }
         if self.board.pieces[Pawn].intersects(Bitboard::BACKRANKS) {
             return Err("There is a pawn on a backrank".into());

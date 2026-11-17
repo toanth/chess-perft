@@ -159,6 +159,13 @@ impl Rank {
             Color::Black => Rank::R7,
         }
     }
+
+    pub fn backrank_for(color: Color) -> Self {
+        match color {
+            Color::White => Rank::R1,
+            Color::Black => Rank::R8,
+        }
+    }
 }
 
 impl Display for Rank {
@@ -295,7 +302,7 @@ impl Square {
 
     pub unsafe fn add(self, delta: i8) -> Self {
         let val = self as i8 + delta;
-        debug_assert!(val >= 0 && val <= 64);
+        debug_assert!(val >= 0 && val < 64);
         unsafe { mem::transmute(val) }
     }
 

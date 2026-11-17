@@ -1,5 +1,5 @@
 use crate::attacks::RAYS_EXCLUSIVE;
-use crate::core::{ColPiece, Color, PieceType, Res, Square};
+use crate::core::{ColPiece, Color, File, PieceType, Rank, Res, Square};
 use crate::pos::Position;
 use arrayvec::ArrayVec;
 use std::fmt::Display;
@@ -83,7 +83,7 @@ impl Move {
             ));
         }
         let src = Square::from_str(&s[..2])?;
-        let dest = Square::from_str(&s[2..4])?;
+        let mut dest = Square::from_str(&s[2..4])?;
         let Some(piece) = pos.board.piece_on(src) else {
             return Err(format!(
                 "No piece on start square {src} of move '{s}' in {pos}"
@@ -105,8 +105,14 @@ impl Move {
                 || (dest.file() as usize).abs_diff(src.file() as usize) > 1
             {
                 if dest.file() < src.file() {
+                    if !pos.occupied_bb().has(dest) {
+                        dest = Square::from_rank_file(Rank::backrank_for(pos.stm), File::A);
+                    }
                     MoveFlags::CastleQueenside
                 } else {
+                    if !pos.occupied_bb().has(dest) {
+                        dest = Square::from_rank_file(Rank::backrank_for(pos.stm), File::A);
+                    }
                     MoveFlags::CastleKingside
                 }
             } else {
@@ -170,7 +176,7 @@ impl Position {
             if RAYS_EXCLUSIVE[src][m.dest].intersects(self.occupied_bb() & !rook.bb()) {
                 return false;
             }
-            return true;
+            return m.dest == rook;
         }
         self.attacks_of_piece_at(src).has(m.dest)
     }
