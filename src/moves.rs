@@ -175,6 +175,8 @@ impl Position {
         self.attacks_of_piece_at(src).has(m.dest)
     }
 
+    // `#[inline(always)]` has a minor effect for bulk but makes non-bulk measurably faster
+    #[inline(always)]
     pub fn make_move(&mut self, m: Move) {
         debug_assert!(self.is_probably_legal(m), "{m} {self}");
         let src = m.src;
