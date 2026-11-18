@@ -8,7 +8,7 @@ use crate::core::Res;
 use crate::moves::Move;
 use crate::perft::BulkCounting::{Bulk, NoBulk};
 use crate::perft::Parallelize::{Parallel, SingleThreaded};
-use crate::perft::{BulkCounting, PerftRes, do_perft, splitperft};
+use crate::perft::{BulkCounting, PerftRes, do_perft, perft, splitperft};
 use crate::pos::Position;
 use crate::test_positions::{ExpectedPerftRes, STANDARD_FENS};
 use std::cmp::min;
@@ -87,6 +87,14 @@ fn handle_input(mut line: &str, pos: &mut Position) -> Res<ControlFlow<()>> {
         println!("{pos}");
         return Ok(Continue(()));
     }
+    let mut split = true;
+    let mut parse_split = |line: &mut &str| {
+        if let Some(rest) = line.strip_prefix("no_split") {
+            split = false;
+            *line = rest.trim_ascii();
+        }
+    };
+    parse_split(&mut line);
     let mut bulk = Bulk;
     let mut parse_bulk = |line: &mut &str| {
         if let Some(rest) = line.strip_prefix("no_bulk") {
@@ -114,12 +122,17 @@ fn handle_input(mut line: &str, pos: &mut Position) -> Res<ControlFlow<()>> {
     let depth = depth
         .parse::<usize>()
         .map_err(|_| format!("Failed to parse depth '{depth}'"))?;
+    parse_split(&mut line);
     parse_bulk(&mut fen);
     parse_parallelize(&mut fen);
     if !fen.is_empty() {
         *pos = parse_pos(fen)?;
     }
-    println!("{}", splitperft(*pos, depth, bulk, parallelize));
+    if split {
+        println!("{}", splitperft(*pos, depth, bulk, parallelize));
+    } else {
+        println!("{}", perft(*pos, depth, bulk, parallelize));
+    }
     Ok(Continue(()))
 }
 
@@ -143,9 +156,10 @@ pub fn run(pos: &mut Position, lines: impl Iterator<Item = String>) -> Option<()
 fn print_help() {
     println!("Usage: Enter commands with the following syntax:");
     println!(
-        "`[go] [no_bulk] [<parallel>] [perft] [depth] <d> [[position] <fen_or_name> [moves <moves>]]`"
+        "`[go] [no_split] [no_bulk] [<parallel>] [perft] [depth] <d> [[position] <fen_or_name> [moves <moves>]]`"
     );
     println!("`<d>` is the perft depth. Larger values take longer to finish.");
+    println!("`no_split` disables showing the nodes per move of the root position");
     println!("`no_bulk` disables bulk counting, which makes the program slower.");
     println!(
         "`<parallel>` can be `p` or `parallel` and makes the program use all available threads."
