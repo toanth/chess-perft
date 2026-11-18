@@ -719,7 +719,7 @@ impl Position {
 
                 let kingzone_attack_moves = if !null.can_attack_kingzone[piece].has(src) {
                     moves & null.can_attack_kingzone[piece]
-                } else if piece == Pawn || piece == King {
+                } else if piece == King {
                     moves
                 } else {
                     let blockers = blockers ^ src.bb();
