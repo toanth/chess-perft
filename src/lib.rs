@@ -3,6 +3,7 @@
 #![feature(portable_simd)]
 #![feature(adt_const_params)]
 #![cfg_attr(target_feature = "avx2", feature(stdarch_const_x86))]
+#![warn(unused_results)]
 use crate::core::Res;
 use crate::moves::Move;
 use crate::perft::BulkCounting::{Bulk, NoBulk};
@@ -56,16 +57,16 @@ fn handle_input(mut line: &str, pos: &mut Position) -> Res<ControlFlow<()>> {
     line = line.trim_ascii();
 
     if let Some(rest) = line
-        .strip_prefix("--benchmark")
-        .or_else(|| line.strip_prefix("-b"))
-    {
-        benchmark(Bulk, parse_percentage(rest)?);
-        return Ok(Break(()));
-    } else if let Some(rest) = line
         .strip_prefix("-bench-no-bulk")
         .or_else(|| line.strip_prefix("-bnb"))
     {
         benchmark(NoBulk, parse_percentage(rest)?);
+        return Ok(Break(()));
+    } else if let Some(rest) = line
+        .strip_prefix("--benchmark")
+        .or_else(|| line.strip_prefix("-b"))
+    {
+        benchmark(Bulk, parse_percentage(rest)?);
         return Ok(Break(()));
     } else if line == "x" || line == "quit" {
         return Ok(Break(()));

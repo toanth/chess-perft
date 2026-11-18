@@ -175,8 +175,8 @@ static BISHOP_LOOKUP: LazyLock<Box<[[Bitboard; RELEVANT_COMBINATIONS]; NUM_SQUAR
 pub fn force_init() {
     #[cfg(all(feature = "pext-lookup", target_feature = "bmi2"))]
     {
-        LazyLock::force(&ROOK_LOOKUP);
-        LazyLock::force(&BISHOP_LOOKUP);
+        _ = LazyLock::force(&ROOK_LOOKUP);
+        _ = LazyLock::force(&BISHOP_LOOKUP);
     }
 }
 
