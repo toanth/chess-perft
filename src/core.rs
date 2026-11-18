@@ -40,6 +40,10 @@ impl PieceType {
     pub fn iter() -> impl Iterator<Item = PieceType> {
         (0..NUM_PIECES).map(|i| unsafe { mem::transmute(i as u8) })
     }
+
+    pub fn non_pawns() -> impl Iterator<Item = PieceType> {
+        (1..NUM_PIECES).map(|i| unsafe { mem::transmute(i as u8) })
+    }
 }
 
 impl TryFrom<u8> for PieceType {
@@ -306,6 +310,15 @@ impl Square {
         unsafe { mem::transmute(val) }
     }
 
+    pub unsafe fn push(self, us: Color) -> Self {
+        unsafe {
+            match us {
+                Color::White => self.add(8),
+                Color::Black => self.add(-8),
+            }
+        }
+    }
+
     pub fn iter() -> impl Iterator<Item = Self> {
         (0..64).map(|i| Square::new(i))
     }
@@ -434,8 +447,12 @@ impl Bitboard {
         shift as u8
     }
 
+    pub const fn is_single_bit(self) -> bool {
+        self.0.is_power_of_two()
+    }
+
     pub const fn sq(self) -> Square {
-        debug_assert!(self.count_ones() == 1);
+        debug_assert!(self.is_single_bit());
         unsafe { mem::transmute(self.0.trailing_zeros() as u8) }
     }
 }
