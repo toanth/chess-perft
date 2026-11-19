@@ -3,6 +3,7 @@ use derive_more::{
     ShrAssign,
 };
 use std::fmt::{Display, Formatter};
+use std::marker::ConstParamTy;
 use std::mem;
 use std::ops::{Index, IndexMut, Not};
 use std::str::FromStr;
@@ -71,7 +72,7 @@ impl<T> IndexMut<PieceType> for [T; NUM_PIECES] {
     }
 }
 
-#[derive(Debug, Copy, Clone, Eq, PartialEq)]
+#[derive(Debug, Copy, Clone, Eq, PartialEq, ConstParamTy)]
 #[repr(u8)]
 pub enum Color {
     White,

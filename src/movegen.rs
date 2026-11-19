@@ -409,8 +409,15 @@ impl Position {
     }
 
     pub fn num_grandchildren(&self) -> usize {
+        match self.stm {
+            White => self.num_granchildren_impl::<{ White }>(),
+            Black => self.num_granchildren_impl::<{ Black }>(),
+        }
+    }
+    fn num_granchildren_impl<const STM: Color>(&self) -> usize {
         let mut res = 0;
-        let us = self.stm;
+        let us = STM;
+        assert_eq!(us, STM);
         let king = self.king_sq(!us);
         let our_king = self.king_sq(us);
 
