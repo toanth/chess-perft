@@ -76,7 +76,7 @@ impl Position {
         threats: Bitboard,
         pinned: Bitboard,
     ) -> Option<Square> {
-        let rook = self.castling[us][side]?;
+        let rook = self.castling_rook[us][side]?;
         let blockers = blockers ^ king.bb() ^ rook.bb();
         if !(blockers | threats).intersects(RAYS_INCLUSIVE[king][Self::CASTLE_KING_DESTS[us][side]])
             && !blockers.intersects(RAYS_INCLUSIVE[Self::CASTLE_ROOK_DESTS[us][side]][rook])
@@ -278,8 +278,7 @@ impl Position {
                 if king.rank() == captured.rank() && can_capture.0 != 0 {
                     let sq_bb = Bitboard(can_capture.0.isolate_lowest_one());
                     let occ_bb = (self.occupied_bb() ^ sq_bb) & !captured.bb();
-                    let possibly_pinning =
-                        (self.piece_bb(Rook) | self.piece_bb(Queen)) & self.col_bb(!us);
+                    let possibly_pinning = self.rook_sliders(!us);
                     // horizontally "pinned" e.p. pawn: The capturing pawn and victim are blocking a check together.
                     if horizontal_attacks(king, occ_bb).intersects(possibly_pinning) {
                         // Only the moved pawn and the capturing pawn are between the king and a horizontal slider,
@@ -329,9 +328,7 @@ impl Position {
         res |= pawn_attacks(self.col_piece_bb(Pawn, us), us);
         res |= all_knight_attacks(self.col_piece_bb(Knight, us));
         let blockers = self.occupied_bb() ^ self.col_piece_bb(King, !us);
-        let bishop_sliders = (self.piece_bb(Bishop) | self.piece_bb(Queen)) & self.col_bb(us);
-        let rook_sliders = (self.piece_bb(Rook) | self.piece_bb(Queen)) & self.col_bb(us);
-        res |= all_slider_attacks(bishop_sliders, rook_sliders, blockers);
+        res |= all_slider_attacks(self.bishop_sliders(us), self.rook_sliders(us), blockers);
         res
     }
 
@@ -382,8 +379,8 @@ impl Position {
         blockers: Bitboard,
         pinned: Bitboard,
     ) -> (u64x4, u64x4) {
-        let bishop_sliders = (self.piece_bb(Bishop) | self.piece_bb(Queen)) & self.col_bb(us);
-        let rook_sliders = (self.piece_bb(Rook) | self.piece_bb(Queen)) & self.col_bb(us);
+        let bishop_sliders = self.bishop_sliders(us);
+        let rook_sliders = self.rook_sliders(us);
         let diag = bishop_sliders & (!pinned | DIAGONALS[king]);
         let anti_diag = bishop_sliders & (!pinned | ANTI_DIAGONALS[king]);
         let vertical = rook_sliders & (!pinned | Bitboard::file(king.file()));
@@ -475,33 +472,41 @@ impl Position {
             delta
         };
 
+        let update_castling = |attacks: Bitboard, new_blockers: Bitboard| {
+            let mut delta = 0;
+            for side in 0..2 {
+                let can_castle = || {
+                    let Some(rook) = self.castling_rook[!us][side] else {
+                        return false;
+                    };
+                    let king_move = RAYS_INCLUSIVE[king][Self::CASTLE_KING_DESTS[!us][side]];
+                    let rook_move = RAYS_INCLUSIVE[Self::CASTLE_ROOK_DESTS[!us][side]][rook];
+                    let blockers = new_blockers ^ king.bb() ^ rook.bb();
+                    if (blockers | attacks).intersects(king_move) || blockers.intersects(rook_move)
+                    {
+                        return false;
+                    }
+                    let pin_sq_bb = Bitboard::A_FILE & Bitboard::BACKRANK[!us];
+                    !(self.rook_sliders(us).intersects(pin_sq_bb)
+                        && rook_attacks(rook, blockers).intersects(pin_sq_bb))
+                };
+                let can_castle = can_castle();
+                delta -= null.can_castle[side] as isize;
+                delta += can_castle as isize;
+            }
+            delta
+        };
+
         let handle_kingzone_attack =
             |src: Square, dest: Square, flag: MoveFlags, piece: PieceType| {
                 let mut child = *self;
                 child.make_move(Move::new(src, dest, piece, flag));
-                // TODO: Don't need to calculate all attacks
+                // TODO: Don't need to recalculate all attacks, only sliders and the moved piece
                 let new_attacks = child.all_attacks_of(us);
                 let new_kingzone_attacks = new_attacks & kingzone;
-                let mut delta = kingzone_attacks.count_ones() as isize
+                let delta = kingzone_attacks.count_ones() as isize
                     - new_kingzone_attacks.count_ones() as isize;
-                for side in 0..2 {
-                    let can_castle = || {
-                        let Some(rook) = self.castling[!us][side] else {
-                            return false;
-                        };
-                        let castling_zone =
-                            RAYS_INCLUSIVE[king][Self::CASTLE_KING_DESTS[!us][side]];
-                        let rook_move = RAYS_INCLUSIVE[Self::CASTLE_ROOK_DESTS[!us][side]][rook];
-                        let blockers = child.occupied_bb() ^ king.bb() ^ rook.bb();
-                        !(blockers | new_attacks).intersects(castling_zone)
-                            && !blockers.intersects(rook_move)
-                            && !(new_attacks.has(rook) && child.calc_pinned(king, !us).has(rook))
-                    };
-                    let can_castle = can_castle();
-                    delta -= null.can_castle[side] as isize;
-                    delta += can_castle as isize;
-                }
-                delta
+                delta + update_castling(new_attacks, child.occupied_bb())
             };
 
         let handle_sliders = |src: Square, dest: Square| {
@@ -537,9 +542,7 @@ impl Position {
                     let can_capture = (victim.bb().east() | victim.bb().west()) & pawns;
                     let blockers = blockers & !can_capture ^ victim.bb();
                     if can_capture.is_single_bit()
-                        && rook_attacks(our_king, blockers).intersects(
-                            (self.piece_bb(Rook) | self.piece_bb(Queen)) & self.col_bb(!us),
-                        )
+                        && rook_attacks(our_king, blockers).intersects(self.rook_sliders(!us))
                     {
                         capturable &= !ep.bb();
                     }
@@ -610,8 +613,11 @@ impl Position {
             }
             non_promo_pushes &= !ignore_move[MoveFlags::Normal as usize];
             double_pushes &= !ignore_move[MoveFlags::Normal as usize];
-            let kingzone_attack_single =
-                (null.can_attack_kingzone[Pawn].pawn_push(us)) | null.can_attack_kingzone[Pawn];
+            // TODO: Optimize
+            let kingzone_attack_single = null.can_attack_kingzone[Pawn].pawn_push(us)
+                | null.can_attack_kingzone[Pawn]
+                | null.block_kingzone_attack
+                | null.block_kingzone_attack.pawn_push(us);
             for dest in kingzone_attack_single & non_promo_pushes {
                 res = unsafe {
                     res.wrapping_add_signed(handle_kingzone_attack(
@@ -624,7 +630,9 @@ impl Position {
             }
             let kingzone_attack_double =
                 (null.can_attack_kingzone[Pawn].pawn_push(us).pawn_push(us)
-                    | null.can_attack_kingzone[Pawn])
+                    | null.can_attack_kingzone[Pawn]
+                    | null.block_kingzone_attack
+                    | null.block_kingzone_attack.pawn_push(us).pawn_push(us))
                     & double_pushes;
             for dest in kingzone_attack_double {
                 res = unsafe {
@@ -723,27 +731,47 @@ impl Position {
                         &mut ignore_move,
                     ));
                 }
+                moves &= !ignore_move[MoveFlags::Normal as usize];
 
-                let kingzone_attack_moves = if !null.can_attack_kingzone[piece].has(src) {
-                    moves & null.can_attack_kingzone[piece]
-                } else if piece == King {
-                    moves
-                } else {
-                    let blockers = blockers ^ src.bb();
-                    let attacks = setwise_attacks_of(piece, !us, null.kingzone, blockers)
-                        | null.can_attack_kingzone[piece];
-                    // TODO: Can still apply this idea if the src square is in the kingzone
-                    let move_away = moves
-                        & !attacks
-                        & !null.kingzone
-                        & !ignore_move[MoveFlags::Normal as usize];
-                    if let Some(sq) = move_away.clone().next() {
-                        let delta = handle_kingzone_attack(src, sq, MoveFlags::Normal, piece);
-                        res = res.wrapping_add_signed(delta * move_away.count_ones() as isize);
+                let relevant = null.block_kingzone_attack
+                    | null.can_attack_kingzone[piece]
+                    | null.block_castle_zone;
+                let recompute_sliders = if relevant.has(src) {
+                    if piece == King {
+                        moves
+                    } else {
+                        let blockers = blockers ^ src.bb();
+                        let attacks = setwise_attacks_of(piece, !us, null.kingzone, blockers)
+                            | null.can_attack_kingzone[piece];
+                        // TODO: Can still apply this idea if the src square is in the kingzone
+                        let move_away =
+                            moves & !attacks & !relevant & !ignore_move[MoveFlags::Normal as usize];
+                        if let Some(sq) = move_away.clone().next() {
+                            let delta = handle_kingzone_attack(src, sq, MoveFlags::Normal, piece);
+                            res = res.wrapping_add_signed(delta * move_away.count_ones() as isize);
+                        }
+                        moves & !move_away
                     }
-                    moves & !move_away
+                } else {
+                    // TODO: Also do this for pawns; also include discovered attacks and attacks where the piece was attacking the king zone
+                    for dest in moves & relevant & !null.block_kingzone_attack {
+                        let new_attacks = self.attacks_of(dest, piece, blockers);
+                        debug_assert_eq!(
+                            self.attacks_of(src, piece, blockers) & kingzone,
+                            Bitboard(0),
+                            "{self} {}{src}{dest}",
+                            piece.letter()
+                        );
+                        res -= (new_attacks & kingzone & !kingzone_attacks).count_ones();
+                        let castling_delta = update_castling(
+                            new_attacks | null.our_threats,
+                            blockers ^ src.bb() ^ dest.bb(),
+                        );
+                        res = res.wrapping_add_signed(castling_delta);
+                    }
+                    moves & relevant & null.block_kingzone_attack
                 };
-                for dest in kingzone_attack_moves & !ignore_move[MoveFlags::Normal as usize] {
+                for dest in recompute_sliders & !ignore_move[MoveFlags::Normal as usize] {
                     res = res.wrapping_add_signed(handle_kingzone_attack(
                         src,
                         dest,
@@ -751,7 +779,6 @@ impl Position {
                         piece,
                     ));
                 }
-                moves &= !ignore_move[MoveFlags::Normal as usize];
                 let their_promo = Bitboard::BACKRANK[us];
                 let pawn_double_dest_free =
                     null.pawn_push_block_double.pawn_push(!us) & !(self.occupied_bb() ^ src.bb());
@@ -849,8 +876,8 @@ impl Position {
         let king = self.king_sq(!us);
         let blockers = self.occupied_bb();
         let pinned = self.calc_pinned(king, !us);
-        let our_bishop_sliders = (self.piece_bb(Bishop) | self.piece_bb(Queen)) & self.col_bb(us);
-        let our_rook_sliders = (self.piece_bb(Rook) | self.piece_bb(Queen)) & self.col_bb(us);
+        let our_bishop_sliders = self.bishop_sliders(us);
+        let our_rook_sliders = self.rook_sliders(us);
         let our_sliders = u64x4::from_array([
             our_bishop_sliders.0,
             our_bishop_sliders.0,
@@ -869,6 +896,15 @@ impl Position {
             | our_bishop_attacks
             | our_rook_attacks
             | our_king_attacks;
+        let block_castle_zone = |side: usize| {
+            let Some(rook) = self.castling_rook[!us][side] else {
+                return Bitboard(0);
+            };
+            let rook_move = RAYS_INCLUSIVE[Self::CASTLE_ROOK_DESTS[!us][side]][rook];
+            let king_move = RAYS_INCLUSIVE[king][Self::CASTLE_KING_DESTS[!us][side]];
+            rook_move | king_move
+        };
+        let block_castle_zone = block_castle_zone(0) | block_castle_zone(1);
         let can_castle = [
             self.castling_rook(!us, 0, king, blockers, our_threats, pinned)
                 .is_some(),
@@ -880,7 +916,7 @@ impl Position {
         let mut common = Bitboard(0);
         for side in 0..2 {
             // add castling to the kingzone if an opponent's move could make castling legal
-            let Some(rook) = self.castling[!us][side] else {
+            let Some(rook) = self.castling_rook[!us][side] else {
                 continue;
             };
             let rook_move = RAYS_INCLUSIVE[Self::CASTLE_ROOK_DESTS[!us][side]][rook];
@@ -896,32 +932,41 @@ impl Position {
         }
         let (fwd, bwd) = setwise_sliders(u64x4::splat(kingzone.0), blockers);
         let slider_attacks = fwd | bwd;
-        let discovered = (fwd & our_bwd) | (bwd & our_fwd);
-        let [disc_diag, disc_anti_diag, disc_vert, disc_horiz] = discovered.to_array();
-        let disc_bishop = Bitboard(disc_diag | disc_anti_diag);
-        let disc_rook = Bitboard(disc_vert | disc_horiz);
-        common |= disc_bishop | disc_rook;
+        let discovered = Bitboard(((fwd & our_bwd) | (bwd & our_fwd)).reduce_or());
+        // let [disc_diag, disc_anti_diag, disc_vert, disc_horiz] = discovered.to_array();
+        // let disc_bishop = Bitboard(disc_diag | disc_anti_diag);
+        // let disc_rook = Bitboard(disc_vert | disc_horiz);
+        // let discovered = disc_bishop | disc_rook;
+        // common |= discovered;
         let [diag, anti_diag, vert, horiz] = slider_attacks.to_array();
         let bishop_attack = Bitboard(diag | anti_diag);
         // can be non-zero outside the kingzone because the castling zone is part of the kingzone, so it's not convex
         let rook_attack = Bitboard(vert | horiz);
-        let both_bishop = Bitboard(diag & anti_diag);
-        let both_rook = Bitboard(vert & horiz);
+        // let both_bishop = Bitboard(diag & anti_diag);
+        // let both_rook = Bitboard(vert & horiz);
         let slider_attacks = bishop_attack | rook_attack;
         let knight_attacks = all_knight_attacks(kingzone);
         let kingzone_pawn_attacks = pawn_attacks(kingzone, !us) | kingzone.pawn_push(!us);
         let promo = (slider_attacks | knight_attacks)
             & (Bitboard::rank(Rank::pawn_rank_for(!us)) | Bitboard::BACKRANKS);
-        let bishop_can_attack = (common | bishop_attack) & (!disc_bishop | disc_rook | both_bishop);
-        let rook_can_attack = (common | rook_attack) & (!disc_rook | disc_bishop | both_rook);
         let can_attack_kingzone = [
-            common | kingzone_pawn_attacks | promo,
-            common | knight_attacks,
-            bishop_can_attack,
-            rook_can_attack,
-            bishop_can_attack | rook_can_attack,
-            common | kingzone.moore_neighbors(),
+            kingzone_pawn_attacks | promo,
+            knight_attacks,
+            bishop_attack,
+            rook_attack,
+            slider_attacks,
+            kingzone.moore_neighbors(),
         ];
+        // let bishop_can_attack = (common | bishop_attack) & (!disc_bishop | disc_rook | both_bishop);
+        // let rook_can_attack = (common | rook_attack) & (!disc_rook | disc_bishop | both_rook);
+        // let can_attack_kingzone = [
+        //     common | kingzone_pawn_attacks | promo,
+        //     common | knight_attacks,
+        //     bishop_can_attack,
+        //     rook_can_attack,
+        //     bishop_can_attack | rook_can_attack,
+        //     common | kingzone.moore_neighbors(),
+        // ];
         // ** end of kingzone attacks **
 
         let bishop_check = bishop_attacks(king, blockers);
@@ -994,7 +1039,9 @@ impl Position {
             pawn_capt_west,
             pinned,
             can_castle,
+            block_castle_zone,
             can_check_pin,
+            block_kingzone_attack: discovered,
             can_attack_kingzone,
             kingzone,
         }
@@ -1016,9 +1063,12 @@ struct NullMoveInfo {
     can_castle: [bool; 2],
     // includes the castling zone if castling is (or could become) legal
     kingzone: Bitboard,
-    // if the `src.bb() | dest.bb()` bitboard of moving a `piece` intersects `can_attack_kingzone[piece]`, we need to
-    // recompute kingzone attacks to determine whether king moves have become illegal pseudolegal.
+    // squares that block a castling move
+    block_castle_zone: Bitboard,
+    // Squares where a piece would attack the kingzone
     can_attack_kingzone: [Bitboard; NUM_PIECES],
+    // squares where a slider attack on the kingzone is/would be blocked
+    block_kingzone_attack: Bitboard,
     // if the `src.bb() | dest.bb()` bitboard of a move intersects this, we need to recompute checkers and pinned pieces.
     can_check_pin: [Bitboard; NUM_PIECES],
 }

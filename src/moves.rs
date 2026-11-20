@@ -163,9 +163,9 @@ impl Position {
             return false;
         } else if m.is_castle() {
             let rook = if m.flags == MoveFlags::CastleQueenside {
-                self.castling[self.stm][0]
+                self.castling_rook[self.stm][0]
             } else {
-                self.castling[self.stm][1]
+                self.castling_rook[self.stm][1]
             };
             let Some(rook) = rook else { return false };
             if piece.piece_type() != PieceType::King
@@ -236,22 +236,22 @@ impl Position {
                     self.board.place(rook_dest, PieceType::Rook, us);
                     self.board.place(king_dest, PieceType::King, us);
                 }
-                self.castling[us][0] = None;
-                self.castling[us][1] = None;
+                self.castling_rook[us][0] = None;
+                self.castling_rook[us][1] = None;
             }
             PieceType::Rook => {
-                if Some(src) == self.castling[us][0] {
-                    self.castling[us][0] = None;
-                } else if Some(src) == self.castling[us][1] {
-                    self.castling[us][1] = None;
+                if Some(src) == self.castling_rook[us][0] {
+                    self.castling_rook[us][0] = None;
+                } else if Some(src) == self.castling_rook[us][1] {
+                    self.castling_rook[us][1] = None;
                 }
             }
             _ => {}
         }
-        if Some(dest) == self.castling[!us][0] {
-            self.castling[!us][0] = None;
-        } else if Some(dest) == self.castling[!us][1] {
-            self.castling[!us][1] = None;
+        if Some(dest) == self.castling_rook[!us][0] {
+            self.castling_rook[!us][0] = None;
+        } else if Some(dest) == self.castling_rook[!us][1] {
+            self.castling_rook[!us][1] = None;
         }
     }
 }

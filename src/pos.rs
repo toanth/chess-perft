@@ -62,7 +62,7 @@ impl BoardPieces {
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
 pub struct Position {
     pub board: BoardPieces,
-    pub castling: [[Option<Square>; 2]; NUM_PLAYERS],
+    pub castling_rook: [[Option<Square>; 2]; NUM_PLAYERS],
     // Can be incorrectly set in case the ep pawn is pinned; movegen checks for this
     pub ep: Option<Square>,
     pub stm: Color,
@@ -177,7 +177,7 @@ impl Position {
         };
         let res = Self {
             board,
-            castling,
+            castling_rook: castling,
             ep,
             stm,
         };
@@ -225,7 +225,7 @@ impl Position {
             return Err("Both sides must have exactly one king".into());
         }
         for c in Color::iter() {
-            for (i, &side) in self.castling[c].iter().enumerate() {
+            for (i, &side) in self.castling_rook[c].iter().enumerate() {
                 if let Some(sq) = side {
                     if self.board.piece_on(sq) != Some(ColPiece::new(c, Rook))
                         || sq.rank() != Rank::try_from(7 * c as usize).unwrap()
@@ -271,6 +271,14 @@ impl Position {
         self.board.blockers
     }
 
+    pub fn bishop_sliders(&self, color: Color) -> Bitboard {
+        self.col_bb(color) & (self.piece_bb(Bishop) | self.piece_bb(Queen))
+    }
+
+    pub fn rook_sliders(&self, color: Color) -> Bitboard {
+        self.col_bb(color) & (self.piece_bb(Rook) | self.piece_bb(Queen))
+    }
+
     pub const CASTLE_ROOK_DESTS: [[Square; 2]; NUM_PLAYERS] =
         [[Square::D1, Square::F1], [Square::D8, Square::F8]];
 
@@ -309,10 +317,10 @@ impl Display for Position {
             White => write!(f, " w ")?,
             Black => write!(f, " b ")?,
         }
-        if self.castling.iter().flatten().all(|e| e.is_none()) {
+        if self.castling_rook.iter().flatten().all(|e| e.is_none()) {
             write!(f, "-")?;
         } else {
-            for (i, col) in self.castling.iter().enumerate() {
+            for (i, col) in self.castling_rook.iter().enumerate() {
                 for side in col.iter() {
                     if let Some(sq) = side {
                         let mut s = sq.file().to_string();
