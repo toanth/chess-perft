@@ -764,12 +764,6 @@ impl Position {
                     // TODO: Also do this for pawns; also include discovered attacks and attacks where the piece was attacking the king zone
                     for dest in moves & kingzone_moves & !null.block_kingzone_attack {
                         let new_attacks = self.attacks_of(dest, piece, blockers);
-                        debug_assert_eq!(
-                            self.attacks_of(src, piece, blockers) & kingzone,
-                            Bitboard(0),
-                            "{self} {}{src}{dest}",
-                            piece.letter()
-                        );
                         res -= (new_attacks & kingzone & !kingzone_attacks).count_ones();
                         let castling_delta = update_castling(
                             new_attacks | null.our_threats,

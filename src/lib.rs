@@ -7,7 +7,7 @@
 #![warn(unused_results)]
 use crate::core::Res;
 use crate::moves::Move;
-use crate::perft::BulkCounting::{Bulk, NoBulk};
+use crate::perft::BulkCounting::*;
 use crate::perft::Parallelize::{Parallel, SingleThreaded};
 use crate::perft::{BulkCounting, PerftRes, do_perft, perft, splitperft};
 use crate::pos::Position;
@@ -64,10 +64,16 @@ fn handle_input(mut line: &str, pos: &mut Position) -> Res<ControlFlow<()>> {
         benchmark(NoBulk, parse_percentage(rest)?);
         return Ok(Break(()));
     } else if let Some(rest) = line
+        .strip_prefix("--bench-d1-bulk")
+        .or_else(|| line.strip_prefix("-bd1b"))
+    {
+        benchmark(D1Bulk, parse_percentage(rest)?);
+        return Ok(Break(()));
+    } else if let Some(rest) = line
         .strip_prefix("--benchmark")
         .or_else(|| line.strip_prefix("-b"))
     {
-        benchmark(Bulk, parse_percentage(rest)?);
+        benchmark(SuperBulk, parse_percentage(rest)?);
         return Ok(Break(()));
     } else if line == "x" || line == "quit" {
         return Ok(Break(()));
@@ -96,10 +102,13 @@ fn handle_input(mut line: &str, pos: &mut Position) -> Res<ControlFlow<()>> {
         }
     };
     parse_split(&mut line);
-    let mut bulk = Bulk;
+    let mut bulk = SuperBulk;
     let mut parse_bulk = |line: &mut &str| {
         if let Some(rest) = line.strip_prefix("no_bulk") {
             bulk = NoBulk;
+            *line = rest.trim_ascii();
+        } else if let Some(rest) = line.strip_prefix("d1_bulk") {
+            bulk = D1Bulk;
             *line = rest.trim_ascii();
         }
     };
@@ -157,11 +166,13 @@ pub fn run(pos: &mut Position, lines: impl Iterator<Item = String>) -> Option<()
 fn print_help() {
     println!("Usage: Enter commands with the following syntax:");
     println!(
-        "`[go] [no_split] [no_bulk] [<parallel>] [perft] [depth] <d> [[position] <fen_or_name> [moves <moves>]]`"
+        "`[go] [no_split] [<bulk>] [<parallel>] [perft] [depth] <d> [[position] <fen_or_name> [moves <moves>]]`"
     );
     println!("`<d>` is the perft depth. Larger values take longer to finish.");
     println!("`no_split` disables showing the nodes per move of the root position");
-    println!("`no_bulk` disables bulk counting, which makes the program slower.");
+    println!(
+        "`<bulk>` can be `no_bulk` or `d1_bulk`. They disable bulk counting completely / past depth 1, which makes the program slower."
+    );
     println!(
         "`<parallel>` can be `p` or `parallel` and makes the program use all available threads."
     );
@@ -184,7 +195,8 @@ fn print_help() {
     e.g. `<program> '1' 'quit'` prints the legal moves in the default position (startpos) and then exits."
     );
     println!(
-        "The `--benchmark`/`-b` flag runs a benchmark; `--bench-no-bulk`/`-bnb` runs the same without bulk counting."
+        "The `--benchmark`/`-b` flag runs a benchmark; `--bench-no-bulk`/`-bnb` runs the same without bulk counting \
+        and `--bench-d1-bulk`/`-bd1b` with bulk counting only at depth 1."
     );
 }
 
@@ -236,7 +248,8 @@ pub fn do_benchmark(
 pub fn benchmark(bulk: BulkCounting, percentage: u64) {
     let max_nodes = match bulk {
         NoBulk => 3_000_000 * percentage / 100,
-        Bulk => 30_000_000 * percentage / 100,
+        D1Bulk => 20_000_000 * percentage / 100,
+        SuperBulk => 30_000_000 * percentage / 100,
     };
     let expected = STANDARD_FENS
         .iter()

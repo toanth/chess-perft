@@ -1,6 +1,6 @@
 use crate::movegen::MoveCallback;
 use crate::moves::Move;
-use crate::perft::BulkCounting::{Bulk, NoBulk};
+use crate::perft::BulkCounting::*;
 use crate::pos::Position;
 use rayon::prelude::*;
 use std::fmt;
@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 #[derive(Debug, Copy, Clone, Eq, PartialEq, ConstParamTy)]
 pub enum BulkCounting {
     NoBulk,
-    Bulk,
+    D1Bulk,
+    SuperBulk,
 }
 
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
@@ -23,13 +24,24 @@ pub enum Parallelize {
 const MIN_PARALLELIZE_DEPTH: usize = 5;
 
 fn perft_impl<const B: BulkCounting>(pos: Position, depth: usize, parallelize: Parallelize) -> u64 {
-    if B == Bulk {
-        debug_assert!(depth >= 2);
-        if depth == 2 {
-            return pos.num_grandchildren() as u64;
+    match B {
+        NoBulk => {
+            if depth == 0 {
+                return 1;
+            }
         }
-    } else if depth == 0 {
-        return 1;
+        D1Bulk => {
+            debug_assert!(depth >= 1);
+            if depth == 1 {
+                return pos.num_moves() as u64;
+            }
+        }
+        SuperBulk => {
+            debug_assert!(depth >= 2);
+            if depth == 2 {
+                return pos.num_grandchildren() as u64;
+            }
+        }
     }
     if parallelize == Parallelize::Parallel && depth >= MIN_PARALLELIZE_DEPTH {
         let moves = pos.legal_moves();
@@ -54,15 +66,17 @@ fn perft_impl<const B: BulkCounting>(pos: Position, depth: usize, parallelize: P
 }
 
 pub fn do_perft(pos: Position, depth: usize, bulk: BulkCounting, parallelize: Parallelize) -> u64 {
-    if bulk == NoBulk {
-        perft_impl::<{ NoBulk }>(pos, depth, parallelize)
-    } else {
-        match depth {
+    match bulk {
+        NoBulk => perft_impl::<{ NoBulk }>(pos, depth, parallelize),
+        D1Bulk => match depth {
+            0 => 1,
+            _ => perft_impl::<{ D1Bulk }>(pos, depth, parallelize),
+        },
+        SuperBulk => match depth {
             0 => 1,
             1 => pos.num_moves() as u64,
-            2 => pos.num_grandchildren() as u64,
-            _ => perft_impl::<{ Bulk }>(pos, depth, parallelize),
-        }
+            _ => perft_impl::<{ SuperBulk }>(pos, depth, parallelize),
+        },
     }
 }
 
