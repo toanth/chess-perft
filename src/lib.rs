@@ -19,6 +19,7 @@ use std::time::Instant;
 
 pub mod attacks;
 pub mod core;
+pub mod grandchildren;
 pub mod movegen;
 pub mod moves;
 pub mod perft;
