@@ -450,7 +450,11 @@ impl Position {
         let kingzone = KINGS[king] & !self.col_bb(!us);
         let kingzone_attacks = null.our_threats & kingzone;
 
-        let handle_check_pin = |src: Square,
+        let handle_check_pin =
+        // currently, without `#[inline(always)]` and with `#[inline(always)]` on `handle_kingzone_attacks`,
+            // this doesn't get inlined, which results in a ~5% performance penalty of the entire program.
+            #[inline(always)]
+        |src: Square,
                                 dest: Square,
                                 flag: MoveFlags,
                                 piece: PieceType,
@@ -498,6 +502,8 @@ impl Position {
         };
 
         let handle_kingzone_attack =
+        // currently, without `#[inline(always)]` this doesn't get inlined, which results in a ~7% performance penalty of the entire program.
+            #[inline(always)]
             |src: Square, dest: Square, flag: MoveFlags, piece: PieceType| {
                 let mut child = *self;
                 child.make_move(Move::new(src, dest, piece, flag));
@@ -733,10 +739,10 @@ impl Position {
                 }
                 moves &= !ignore_move[MoveFlags::Normal as usize];
 
-                let relevant = null.block_kingzone_attack
-                    | null.can_attack_kingzone[piece]
+                let kingzone_moves = null.can_attack_kingzone[piece]
+                    | null.block_kingzone_attack
                     | null.block_castle_zone;
-                let recompute_sliders = if relevant.has(src) {
+                let recompute_sliders = if kingzone_moves.has(src) {
                     if piece == King {
                         moves
                     } else {
@@ -744,8 +750,10 @@ impl Position {
                         let attacks = setwise_attacks_of(piece, !us, null.kingzone, blockers)
                             | null.can_attack_kingzone[piece];
                         // TODO: Can still apply this idea if the src square is in the kingzone
-                        let move_away =
-                            moves & !attacks & !relevant & !ignore_move[MoveFlags::Normal as usize];
+                        let move_away = moves
+                            & !attacks
+                            & !kingzone_moves
+                            & !ignore_move[MoveFlags::Normal as usize];
                         if let Some(sq) = move_away.clone().next() {
                             let delta = handle_kingzone_attack(src, sq, MoveFlags::Normal, piece);
                             res = res.wrapping_add_signed(delta * move_away.count_ones() as isize);
@@ -754,7 +762,7 @@ impl Position {
                     }
                 } else {
                     // TODO: Also do this for pawns; also include discovered attacks and attacks where the piece was attacking the king zone
-                    for dest in moves & relevant & !null.block_kingzone_attack {
+                    for dest in moves & kingzone_moves & !null.block_kingzone_attack {
                         let new_attacks = self.attacks_of(dest, piece, blockers);
                         debug_assert_eq!(
                             self.attacks_of(src, piece, blockers) & kingzone,
@@ -769,7 +777,7 @@ impl Position {
                         );
                         res = res.wrapping_add_signed(castling_delta);
                     }
-                    moves & relevant & null.block_kingzone_attack
+                    moves & kingzone_moves & null.block_kingzone_attack
                 };
                 for dest in recompute_sliders & !ignore_move[MoveFlags::Normal as usize] {
                     res = res.wrapping_add_signed(handle_kingzone_attack(

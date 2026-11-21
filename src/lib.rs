@@ -2,6 +2,7 @@
 #![feature(alloc_slice_into_array)]
 #![feature(portable_simd)]
 #![feature(adt_const_params)]
+#![feature(stmt_expr_attributes)]
 #![cfg_attr(target_feature = "avx2", feature(stdarch_const_x86))]
 #![warn(unused_results)]
 use crate::core::Res;
