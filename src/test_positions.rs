@@ -214,6 +214,8 @@ pub const STANDARD_FENS: &[&str] = &[
     "r7/4p3/5p1q/3P4/4pQ2/4pP2/6pp/R3K1kr w Q - 1 3 ;D1 29 ;D2 681 ;D3 18511 ;D4 430036 ;D5 11609488 ;D6 274691896 ;D7 7350003193",
     // very unusual
     "1R6/1rbP1p2/1Rb5/KRb1P1P1/1RB1p1p1/krB3p1/1rBp1P2/1r6 w - - 0 1 ;D1 36 ;D2 1307 ;D3 42984 ;D4 1585010 ;D5 53468762 ;D6 2011727434",
+    // kiwipete after a null move
+    "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R b KQkq - 0 1 ;D1 43 ;D2 2053 ;D3 86923 ;D4 4126550 ;D5 173059918 ;D6 8104348653",
     // bench positions from motors, most of them originally(?) from bitgenie
     "r3k2r/2pb1ppp/2pp1q2/p7/1nP1B3/1P2P3/P2N1PPP/R2QK2R w KQkq - 0 14 ;D1 35 ;D2 1553 ;D3 50135 ;D4 2116250 ;D5 67956855 ;D6 2776939612",
     "4rrk1/2p1b1p1/p1p3q1/4p3/2P2n1p/1P1NR2P/PB3PP1/3R1QK1 b - - 2 24 ;D1 41 ;D2 1292 ;D3 51839 ;D4 1690136 ;D5 67339253 ;D6 2259543727",
