@@ -396,31 +396,36 @@ impl Position {
                         piece,
                     ));
                 }
-                let their_promo = Bitboard::BACKRANK[us];
-                let pawn_double_dest_free =
-                    null.pawn_push_block_double.pawn_push(!us) & !(self.occupied_bb() ^ src.bb());
-                let pawn_push_block_double = pawn_double_dest_free.pawn_push(us);
-                res -= (moves & pawn_push_block_double).count_ones();
-                res -= (moves & null.pawn_push_block).count_ones();
-                res += (moves & null.pawn_capt_west).count_ones();
-                res += (moves & null.pawn_capt_east).count_ones();
-                res -= (moves & null.pawn_push_block & their_promo).count_ones() * 3;
-                res += (moves & null.pawn_capt_west & their_promo).count_ones() * 3;
-                res += (moves & null.pawn_capt_east & their_promo).count_ones() * 3;
-                if null.pawn_push_block_double.has(src)
-                    && !blockers.intersects(src.bb().pawn_push(!us))
-                {
-                    res += (moves & !src.bb().pawn_push(!us)).count_ones();
+                if self.col_piece_bb(Pawn, !us) != Bitboard(0) {
+                    let their_promo = Bitboard::BACKRANK[us];
+                    let pawn_double_dest_free = null.pawn_push_block_double.pawn_push(!us)
+                        & !(self.occupied_bb() ^ src.bb());
+                    let pawn_push_block_double = pawn_double_dest_free.pawn_push(us);
+                    res -= (moves & pawn_push_block_double).count_ones();
+                    res -= (moves & null.pawn_push_block).count_ones();
+                    res += (moves & null.pawn_capt_west).count_ones();
+                    res += (moves & null.pawn_capt_east).count_ones();
+                    res -= (moves & null.pawn_push_block & their_promo).count_ones() * 3;
+                    res += (moves & null.pawn_capt_west & their_promo).count_ones() * 3;
+                    res += (moves & null.pawn_capt_east & their_promo).count_ones() * 3;
+                    if null.pawn_push_block_double.has(src)
+                        && !blockers.intersects(src.bb().pawn_push(!us))
+                    {
+                        res += (moves & !src.bb().pawn_push(!us)).count_ones();
+                    }
+                    res += null.pawn_push_block.has(src) as usize * moves.count_ones();
+                    res -= null.pawn_capt_west.has(src) as usize * moves.count_ones();
+                    res -= null.pawn_capt_east.has(src) as usize * moves.count_ones();
+                    res += (null.pawn_push_block & their_promo).has(src) as usize
+                        * 3
+                        * moves.count_ones();
+                    res -= (null.pawn_capt_west & their_promo).has(src) as usize
+                        * 3
+                        * moves.count_ones();
+                    res -= (null.pawn_capt_east & their_promo).has(src) as usize
+                        * 3
+                        * moves.count_ones();
                 }
-                res += null.pawn_push_block.has(src) as usize * moves.count_ones();
-                res -= null.pawn_capt_west.has(src) as usize * moves.count_ones();
-                res -= null.pawn_capt_east.has(src) as usize * moves.count_ones();
-                res +=
-                    (null.pawn_push_block & their_promo).has(src) as usize * 3 * moves.count_ones();
-                res -=
-                    (null.pawn_capt_west & their_promo).has(src) as usize * 3 * moves.count_ones();
-                res -=
-                    (null.pawn_capt_east & their_promo).has(src) as usize * 3 * moves.count_ones();
 
                 let affects_sliders = if !null.relevant_slider_attacks.has(src) {
                     moves & null.relevant_slider_attacks
