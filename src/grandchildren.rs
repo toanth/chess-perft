@@ -13,6 +13,17 @@ use std::simd::prelude::SimdUint;
 use std::simd::u64x4;
 
 impl Position {
+    pub fn num_grand_grandchildren(&self) -> usize {
+        let mut res = 0;
+        let f = |m| {
+            let mut child = *self;
+            child.make_move(m);
+            res += child.num_grandchildren();
+        };
+        self.legal_moves_impl(MoveCallback { f });
+        res
+    }
+
     pub fn num_grandchildren(&self) -> usize {
         match self.stm {
             White => self.num_granchildren_impl::<{ White }>(),

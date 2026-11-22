@@ -37,9 +37,9 @@ fn perft_impl<const B: BulkCounting>(pos: Position, depth: usize, parallelize: P
             }
         }
         SuperBulk => {
-            debug_assert!(depth >= 2);
-            if depth == 2 {
-                return pos.num_grandchildren() as u64;
+            debug_assert!(depth >= 3);
+            if depth == 3 {
+                return pos.num_grand_grandchildren() as u64;
             }
         }
     }
@@ -75,6 +75,7 @@ pub fn do_perft(pos: Position, depth: usize, bulk: BulkCounting, parallelize: Pa
         SuperBulk => match depth {
             0 => 1,
             1 => pos.num_moves() as u64,
+            2 => pos.num_grandchildren() as u64,
             _ => perft_impl::<{ SuperBulk }>(pos, depth, parallelize),
         },
     }
