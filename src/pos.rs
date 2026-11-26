@@ -279,6 +279,10 @@ impl Position {
         self.col_bb(color) & (self.piece_bb(Rook) | self.piece_bb(Queen))
     }
 
+    pub fn sliders(&self, color: Color) -> Bitboard {
+        self.col_bb(color) & (self.piece_bb(Bishop) | self.piece_bb(Rook) | self.piece_bb(Queen))
+    }
+
     pub const CASTLE_ROOK_DESTS: [[Square; 2]; NUM_PLAYERS] =
         [[Square::D1, Square::F1], [Square::D8, Square::F8]];
 

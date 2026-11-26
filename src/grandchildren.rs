@@ -56,7 +56,7 @@ impl Position {
             return res;
         }
 
-        let make_move = |src: Square, dest: Square, flag: MoveFlags, piece: PieceType| {
+        let count_move = |src: Square, dest: Square, flag: MoveFlags, piece: PieceType| {
             let m = Move::new(src, dest, piece, flag);
             let mut child = *self;
             child.make_move(m);
@@ -91,30 +91,66 @@ impl Position {
             delta
         };
 
-        let update_castling = |attacks: Bitboard, new_blockers: Bitboard| {
+        let handle_capture = |src: Square, dest: Square| {
             let mut delta = 0;
-            for side in 0..2 {
-                let can_castle = || {
-                    let Some(rook) = self.castling_rook[!us][side] else {
-                        return false;
-                    };
-                    let king_move = RAYS_INCLUSIVE[king][Self::CASTLE_KING_DESTS[!us][side]];
-                    let rook_move = RAYS_INCLUSIVE[Self::CASTLE_ROOK_DESTS[!us][side]][rook];
-                    let blockers = new_blockers ^ king.bb() ^ rook.bb();
-                    if (blockers | attacks).intersects(king_move) || blockers.intersects(rook_move)
-                    {
-                        return false;
-                    }
-                    let pin_sq_bb = Bitboard::A_FILE & Bitboard::BACKRANK[!us];
-                    !(self.rook_sliders(us).intersects(pin_sq_bb)
-                        && rook_attacks(rook, blockers).intersects(pin_sq_bb))
-                };
-                let can_castle = can_castle();
-                delta -= null.can_castle[side] as isize;
-                delta += can_castle as isize;
+            let captured = self.board.piece_type_on(dest).unwrap();
+            let blockers = blockers ^ src.bb();
+            let captured_moves =
+                Self::attacks_of(dest, captured, !us, blockers, self.col_bb(us) ^ src.bb())
+                    & !self.col_bb(!us);
+            let lost_moves = if null.pinned.has(dest) {
+                captured_moves & RAYS_INFINITE[king][dest]
+            } else {
+                captured_moves
+            };
+            delta -= lost_moves.count_ones() as isize;
+            if captured == Pawn {
+                delta -= (lost_moves & Bitboard::BACKRANKS).count_ones() as isize * 3;
             }
+            // moves that change pins or castling have already been dealt with alongside non-capture moves
+            // pawn recaptures are handled alongside other pawn captures later, just like slider blocks are handled later.
+            let recaptures = self.all_attacking(dest, !us, blockers)
+                & (!null.pinned | RAYS_INFINITE[king][dest])
+                & !self.piece_bb(Pawn);
+            if recaptures.has(king) {
+                if self
+                    .all_attacking(dest, us, blockers)
+                    .has_more_than_one_bit()
+                {
+                    delta -= 1;
+                }
+            }
+            delta += recaptures.count_ones() as isize;
             delta
         };
+
+        let update_castling =
+            |this: &Self, attacks: Bitboard, new_blockers: Bitboard, dest: Square| {
+                let mut delta = 0;
+                for side in 0..2 {
+                    let can_castle = || {
+                        let Some(rook) = this.castling_rook[!us][side] else {
+                            return false;
+                        };
+                        let king_move = RAYS_INCLUSIVE[king][Self::CASTLE_KING_DESTS[!us][side]];
+                        let rook_move = RAYS_INCLUSIVE[Self::CASTLE_ROOK_DESTS[!us][side]][rook];
+                        let blockers = new_blockers ^ king.bb() ^ rook.bb();
+                        if (blockers | attacks).intersects(king_move)
+                            || blockers.intersects(rook_move)
+                            || rook_move.has(dest)
+                        {
+                            return false;
+                        }
+                        let pin_sq_bb = Bitboard::A_FILE & Bitboard::BACKRANK[!us];
+                        !(this.rook_sliders(us).intersects(pin_sq_bb)
+                            && rook_attacks(rook, blockers).intersects(pin_sq_bb))
+                    };
+                    let can_castle = can_castle();
+                    delta -= null.can_castle[side] as isize;
+                    delta += can_castle as isize;
+                }
+                delta
+            };
 
         let handle_kingzone_attack =
         // currently, without `#[inline(always)]` this doesn't get inlined, which results in a ~7% performance penalty of the entire program.
@@ -127,11 +163,11 @@ impl Position {
             let new_kingzone_attacks = new_attacks & kingzone;
             let delta = kingzone_attacks.count_ones() as isize
                 - new_kingzone_attacks.count_ones() as isize;
-            delta + update_castling(new_attacks, child.occupied_bb())
+            delta + update_castling(&child, new_attacks, child.occupied_bb(), dest)
         };
 
         let handle_sliders = |src: Square, dest: Square| {
-            let blockers = blockers ^ src.bb() ^ dest.bb();
+            let blockers = blockers ^ src.bb() | dest.bb();
             let (new_fwd, new_bwd) = self.all_slider_moves(king, !us, blockers, null.pinned);
             let not_them = u64x4::splat(!self.col_bb(!us).0);
             let lost_attacks = (null.fwd_sliders & !new_fwd) | (null.bwd_sliders & !new_bwd);
@@ -173,23 +209,23 @@ impl Position {
             for dest in pawn_capt_east & capturable & !our_promo {
                 // TODO: Better impl
                 let src = unsafe { dest.add(deltas[us][0]) };
-                res += make_move(src, dest, MoveFlags::Normal, Pawn);
+                res += count_move(src, dest, MoveFlags::Normal, Pawn);
             }
             for dest in pawn_capt_west & capturable & !our_promo {
                 // TODO: Better impl
                 let src = unsafe { dest.add(deltas[us][1]) };
-                res += make_move(src, dest, MoveFlags::Normal, Pawn);
+                res += count_move(src, dest, MoveFlags::Normal, Pawn);
             }
             for dest in pawn_capt_east & capturable & our_promo {
                 for flag in MoveFlags::promos() {
                     let src = unsafe { dest.add(deltas[us][0]) };
-                    res += make_move(src, dest, flag, Pawn);
+                    res += count_move(src, dest, flag, Pawn);
                 }
             }
             for dest in pawn_capt_west & capturable & our_promo {
                 for flag in MoveFlags::promos() {
                     let src = unsafe { dest.add(deltas[us][1]) };
-                    res += make_move(src, dest, flag, Pawn);
+                    res += count_move(src, dest, flag, Pawn);
                 }
             }
 
@@ -320,21 +356,14 @@ impl Position {
         for piece in PieceType::non_pawns() {
             let piece_bb = self.col_piece_bb(piece, us);
             for src in piece_bb {
-                let mut attacks = self.attacks_of(src, piece, blockers);
+                let mut attacks = Self::attacks_of(src, piece, us, blockers, self.col_bb(!us));
                 if piece == King {
                     attacks &= !null.threats;
                 }
                 if our_pinned.has(src) {
                     attacks &= RAYS_INFINITE[our_king][src];
                 }
-                let capturable = self.col_bb(!us);
-                let captures = attacks & capturable;
-                for dest in captures {
-                    // TODO: Better impl
-                    res += make_move(src, dest, MoveFlags::Normal, piece);
-                }
-                // from now on, we ignore all capture moves.
-                let mut moves = attacks & !capturable & !self.col_bb(us);
+                let mut moves = attacks & !self.col_bb(us);
                 res += moves.count_ones() * null.num_moves;
                 let mut ignore_move = [Bitboard(0); 6];
                 let check_pin_moves = if null.can_check_pin[piece].has(src) {
@@ -357,7 +386,9 @@ impl Position {
                 let kingzone_moves = null.can_attack_kingzone[piece]
                     | null.block_kingzone_attack
                     | null.block_castle_zone;
-                let recompute_sliders = if kingzone_moves.has(src) {
+                let recompute_sliders = if null.block_castle_zone.has(src) {
+                    moves
+                } else if kingzone_moves.has(src) {
                     if piece == King {
                         moves
                     } else {
@@ -377,12 +408,16 @@ impl Position {
                     }
                 } else {
                     // TODO: Also do this for pawns; also include discovered attacks and attacks where the piece was attacking the king zone
+                    // fast path for dealing with moves that only add direct attacks to the kingzone
                     for dest in moves & kingzone_moves & !null.block_kingzone_attack {
-                        let new_attacks = self.attacks_of(dest, piece, blockers);
+                        let new_attacks =
+                            Self::attacks_of(dest, piece, us, blockers, self.col_bb(!us));
                         res -= (new_attacks & kingzone & !kingzone_attacks).count_ones();
                         let castling_delta = update_castling(
+                            self,
                             new_attacks | null.our_threats,
-                            blockers ^ src.bb() ^ dest.bb(),
+                            blockers ^ src.bb() | dest.bb(),
+                            dest,
                         );
                         res = res.wrapping_add_signed(castling_delta);
                     }
@@ -396,6 +431,12 @@ impl Position {
                         piece,
                     ));
                 }
+
+                for dest in moves & self.col_bb(!us) {
+                    // TODO: Also handle pawn captures like this
+                    res = res.wrapping_add_signed(handle_capture(src, dest));
+                }
+
                 if self.col_piece_bb(Pawn, !us) != Bitboard(0) {
                     let their_promo = Bitboard::BACKRANK[us];
                     let pawn_double_dest_free = null.pawn_push_block_double.pawn_push(!us)
@@ -428,8 +469,9 @@ impl Position {
                 }
 
                 let affects_sliders = if !null.relevant_slider_attacks.has(src) {
-                    moves & null.relevant_slider_attacks
+                    moves & (null.relevant_slider_attacks | self.sliders(!us))
                 } else {
+                    // count number of moves gained when our piece moves away from the slider ray
                     let blockers = blockers ^ src.bb();
                     let (new_fwd, new_bwd) =
                         self.all_slider_moves(king, !us, blockers, null.pinned);
@@ -623,10 +665,11 @@ impl Position {
         };
         let pawn_capt_east = (pawns & (!pinned | diags[0])).pawn_push(!us).east();
         let pawn_capt_west = (pawns & (!pinned | diags[1])).pawn_push(!us).west();
-        let push = (pawns & (!pinned | Bitboard::file(king.file()))).pawn_push(!us);
+        let push =
+            (pawns & (!pinned | Bitboard::file(king.file()))).pawn_push(!us) & !self.col_bb(!us);
         let double_push_rank = if !us == White { Rank::R3 } else { Rank::R6 };
         let pawn_push_block_double = push & Bitboard::rank(double_push_rank);
-        let double_push = (pawn_push_block_double & !blockers).pawn_push(!us);
+        let double_push = (pawn_push_block_double & !blockers).pawn_push(!us) & !self.col_bb(!us);
         let pawn_push_block = push | double_push;
         let (mut fwd_sliders, mut bwd_sliders) = self.all_slider_moves(king, !us, blockers, pinned);
         fwd_sliders &= u64x4::splat(!self.col_bb(!us).0);

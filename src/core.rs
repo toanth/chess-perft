@@ -452,6 +452,10 @@ impl Bitboard {
         self.0.is_power_of_two()
     }
 
+    pub const fn has_more_than_one_bit(self) -> bool {
+        self.0 & (self.0 - 1) != 0
+    }
+
     pub const fn sq(self) -> Square {
         debug_assert!(self.is_single_bit());
         unsafe { mem::transmute(self.0.trailing_zeros() as u8) }

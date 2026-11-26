@@ -297,16 +297,26 @@ impl Position {
 
     pub fn attacks_of_piece_at(&self, sq: Square) -> Bitboard {
         let piece = self.board.piece_type_on(sq).unwrap();
-        self.attacks_of(sq, piece, self.occupied_bb())
+        Self::attacks_of(
+            sq,
+            piece,
+            self.stm,
+            self.occupied_bb(),
+            self.col_bb(!self.stm) | self.ep.map(|sq| sq.bb()).unwrap_or(Bitboard(0)),
+        )
     }
 
-    pub fn attacks_of(&self, sq: Square, piece: PieceType, blockers: Bitboard) -> Bitboard {
-        let us = self.stm;
+    pub fn attacks_of(
+        sq: Square,
+        piece: PieceType,
+        us: Color,
+        blockers: Bitboard,
+        pawn_captures: Bitboard,
+    ) -> Bitboard {
         match piece {
             Pawn => {
                 let single_push = sq.bb().pawn_push(us);
-                let captures = (single_push.west() | single_push.east())
-                    & (self.col_bb(!us) | self.ep.map(|sq| sq.bb()).unwrap_or(Bitboard(0)));
+                let captures = (single_push.west() | single_push.east()) & pawn_captures;
                 let single_push = single_push & !blockers;
                 let double_push_ranks = [Bitboard::rank(Rank::R3), Bitboard::rank(Rank::R6)];
                 let double_pushable = single_push & double_push_ranks[us as usize];
@@ -368,6 +378,15 @@ impl Position {
             }
         }
         res
+    }
+
+    pub fn all_attacking(&self, sq: Square, us: Color, blockers: Bitboard) -> Bitboard {
+        let bb = (PAWN_CAPTS[!us][sq] & self.piece_bb(Pawn))
+            | (KNIGHTS[sq] & self.piece_bb(Knight))
+            | (bishop_attacks(sq, blockers) & (self.piece_bb(Bishop) | self.piece_bb(Queen)))
+            | (rook_attacks(sq, blockers) & (self.piece_bb(Rook) | self.piece_bb(Queen)))
+            | KINGS[sq] & self.piece_bb(King);
+        bb & self.col_bb(us)
     }
 
     pub fn all_slider_moves(
